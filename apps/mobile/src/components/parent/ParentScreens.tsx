@@ -163,7 +163,7 @@ export const ParentAppView: React.FC<ParentAppViewProps> = ({
                   transition: 'all 0.15s ease',
                 }}
               >
-                <span>{c.student.firstName === 'Aarav' ? '👦' : '👧'}</span>
+                <span style={{ fontSize: '11px', fontWeight: 800, color: '#38bdf8' }}>[STU]</span>
                 <span>{c.student.firstName}</span>
                 <span
                   style={{
@@ -208,7 +208,7 @@ export const ParentAppView: React.FC<ParentAppViewProps> = ({
             boxShadow: activeTab === 'tracking' ? '0 2px 8px rgba(0,0,0,0.4)' : 'none',
           }}
         >
-          📍 Live
+          Live Map
         </button>
 
         <button
@@ -226,7 +226,7 @@ export const ParentAppView: React.FC<ParentAppViewProps> = ({
             boxShadow: activeTab === 'assistant' ? '0 2px 8px rgba(0,0,0,0.4)' : 'none',
           }}
         >
-          🤖 AI Assist
+          AI Assist
         </button>
 
         <button
@@ -244,7 +244,7 @@ export const ParentAppView: React.FC<ParentAppViewProps> = ({
             boxShadow: activeTab === 'history' ? '0 2px 8px rgba(0,0,0,0.4)' : 'none',
           }}
         >
-          📅 History
+          History
         </button>
 
         <button
@@ -265,7 +265,7 @@ export const ParentAppView: React.FC<ParentAppViewProps> = ({
             boxShadow: activeTab === 'notifications' ? '0 2px 8px rgba(0,0,0,0.4)' : 'none',
           }}
         >
-          <span>🔔 Alerts</span>
+          <span>Alerts</span>
           {notifications.filter((n) => !n.read).length > 0 && (
             <span
               style={{
@@ -308,10 +308,12 @@ export const ParentAppView: React.FC<ParentAppViewProps> = ({
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    fontSize: '22px',
+                    fontSize: '14px',
+                    fontWeight: 800,
+                    color: '#38bdf8',
                   }}
                 >
-                  {currentChild.student.firstName === 'Aarav' ? '👦' : '👧'}
+                  {currentChild.student.firstName.slice(0, 2).toUpperCase()}
                 </div>
                 <div>
                   <h2 style={{ fontSize: '18px', fontWeight: 800, color: '#ffffff', margin: 0 }}>
@@ -370,7 +372,7 @@ export const ParentAppView: React.FC<ParentAppViewProps> = ({
             <div style={{ marginTop: '12px', padding: '10px 12px', borderRadius: '10px', backgroundColor: '#18181b', border: '1px solid rgba(255, 255, 255, 0.05)' }}>
               <div style={{ fontSize: '10px', color: '#71717a', textTransform: 'uppercase', fontWeight: 700 }}>Designated Stop</div>
               <div style={{ fontSize: '13px', fontWeight: 700, color: '#ffffff', marginTop: '2px' }}>
-                📍 {currentChild.stopName || 'Sector 62 Metro Gate #2'}
+                Stop: {currentChild.stopName || 'Sector 62 Metro Gate #2'}
               </div>
             </div>
           </div>
@@ -443,7 +445,7 @@ export const ParentAppView: React.FC<ParentAppViewProps> = ({
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span style={{ fontSize: '16px' }}>🤖</span>
+              <span style={{ fontSize: '11px', fontWeight: 800, padding: '2px 6px', borderRadius: '4px', backgroundColor: 'rgba(56, 189, 248, 0.2)', color: '#38bdf8' }}>AI</span>
               <div>
                 <div style={{ fontSize: '13px', fontWeight: 800, color: '#ffffff' }}>AI Safety Assistant</div>
                 <div style={{ fontSize: '10px', color: '#34d399' }}>● Connected to live telematics</div>
@@ -480,7 +482,7 @@ export const ParentAppView: React.FC<ParentAppViewProps> = ({
                 cursor: 'pointer',
               }}
             >
-              📍 Where is the bus?
+              Where is the bus?
             </button>
             <button
               onClick={() => handleSendAiMessage(`When will the bus arrive at ${currentChild?.student.firstName}'s stop?`)}
@@ -496,7 +498,7 @@ export const ParentAppView: React.FC<ParentAppViewProps> = ({
                 cursor: 'pointer',
               }}
             >
-              ⏱️ Arrival ETA?
+              Arrival ETA?
             </button>
             <button
               onClick={() => handleSendAiMessage(`Has ${currentChild?.student.firstName} boarded the bus?`)}
@@ -512,7 +514,7 @@ export const ParentAppView: React.FC<ParentAppViewProps> = ({
                 cursor: 'pointer',
               }}
             >
-              💳 Boarding check?
+              Boarding check?
             </button>
           </div>
 

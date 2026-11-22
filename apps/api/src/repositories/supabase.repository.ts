@@ -465,8 +465,8 @@ export class SupabaseTripRepository implements ITripRepository {
   async update(id: string, updates: Partial<Trip>): Promise<Trip> {
     const payload: Record<string, unknown> = { updated_at: new Date().toISOString() };
     if (updates.status !== undefined) payload.status = updates.status;
-    if (updates.startedAt !== undefined) payload.started_at = updates.startedAt;
-    if (updates.completedAt !== undefined) payload.completed_at = updates.completedAt;
+    if (updates.startedAt !== undefined) payload.started_at = updates.startedAt ?? null;
+    if (updates.completedAt !== undefined) payload.completed_at = updates.completedAt ?? null;
 
     const { data, error } = await this.client.from('trips').update(payload).eq('id', id).select().single();
     if (error) throw new Error(`Supabase error updateTrip: ${error.message}`);
@@ -904,12 +904,38 @@ export class SupabaseExceptionRepository implements IExceptionRepository {
   constructor(private client: SupabaseClient) {}
 
   async create(exception: JourneyException): Promise<JourneyException> {
+    let resolvedTripId = exception.tripId && exception.tripId.length > 0 ? exception.tripId : null;
+    if (!resolvedTripId && exception.busId) {
+      const { data: tripData } = await this.client
+        .from('trips')
+        .select('id')
+        .eq('bus_id', exception.busId)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (tripData?.id) {
+        resolvedTripId = tripData.id;
+      }
+    }
+    if (!resolvedTripId && exception.schoolId) {
+      const { data: tripData } = await this.client
+        .from('trips')
+        .select('id')
+        .eq('school_id', exception.schoolId)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (tripData?.id) {
+        resolvedTripId = tripData.id;
+      }
+    }
+
     const row = {
       id: exception.id,
       school_id: exception.schoolId,
-      trip_id: exception.tripId,
-      student_id: exception.studentId,
-      bus_id: exception.busId,
+      trip_id: resolvedTripId,
+      student_id: exception.studentId && exception.studentId.length > 0 ? exception.studentId : null,
+      bus_id: exception.busId && exception.busId.length > 0 ? exception.busId : null,
       type: exception.type,
       severity: exception.severity,
       status: exception.status,

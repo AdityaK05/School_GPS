@@ -18,6 +18,8 @@ import { NormalizedGPSLocation } from './gps.adapter';
 import crypto from 'crypto';
 
 export class GPSService {
+  private geofenceArrivalService?: any;
+
   constructor(
     private gpsRepo: IGpsRepository,
     private deviceRepo: IDeviceRepository,
@@ -27,6 +29,10 @@ export class GPSService {
     private exceptionRepo: IExceptionRepository,
     private journeyService: JourneyService
   ) {}
+
+  public setGeofenceArrivalService(service: any): void {
+    this.geofenceArrivalService = service;
+  }
 
   public async ingestLocation(normalized: NormalizedGPSLocation): Promise<{
     locationId: string;
@@ -38,6 +44,9 @@ export class GPSService {
     const gpsDevice = await this.deviceRepo.findGpsByExternalId(normalized.deviceId);
     if (!gpsDevice) {
       throw new Error(`Unregistered GPS device IMEI/ID: ${normalized.deviceId}`);
+    }
+    if (gpsDevice.status === 'DECOMMISSIONED' || gpsDevice.status === 'INACTIVE') {
+      throw new Error(`GPS device ${normalized.deviceId} is ${gpsDevice.status.toLowerCase()}`);
     }
 
     const bus = await this.busRepo.findById(gpsDevice.busId);
@@ -70,11 +79,13 @@ export class GPSService {
     const isStale = staleSeconds > THRESHOLDS.GPS_FRESHNESS_SECONDS;
 
     if (isStale) {
+      const activeTrip = await this.tripRepo.findActiveTripByBus(bus.id);
       const gpsException = ExceptionEngine.evaluateGpsFreshness(
         locationRecord,
         Date.now(),
         bus.schoolId,
-        bus.id
+        bus.id,
+        activeTrip?.id
       );
       if (gpsException) {
         await this.exceptionRepo.create(gpsException);
@@ -181,6 +192,24 @@ export class GPSService {
             createdAt: serverReceivedAt,
           };
           await this.journeyService.processEvent(stopEvent);
+
+          // Evaluate automated push notifications to parents for stop arrival
+          if (this.geofenceArrivalService) {
+            try {
+              await this.geofenceArrivalService.evaluateLocation({
+                busId: bus.id,
+                tripId: activeTrip.id,
+                schoolId: bus.schoolId,
+                latitude: normalized.latitude,
+                longitude: normalized.longitude,
+                speed: normalized.speed,
+                recordedAt: normalized.recordedAt,
+              });
+            } catch {
+              // Non-blocking for high-frequency GPS ingestion resilience
+            }
+          }
+
           break; // Avoid double triggering
         }
       }

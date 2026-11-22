@@ -16,14 +16,14 @@ import {
   Settings2,
   UserRound,
   UserCheck,
-  Sliders,
   Sun,
   Moon,
   Menu,
   X,
   Shield,
-  Smartphone,
+  Activity,
 } from 'lucide-react';
+import { DemoControlPanel } from '../DemoControlPanel';
 
 interface AdminLayoutProps {
   children: React.ReactNode;
@@ -33,12 +33,13 @@ interface AdminLayoutProps {
 
 export const AdminLayout: React.FC<AdminLayoutProps> = ({
   children,
-  schoolName = 'Oakridge International School',
+  schoolName = 'BusLynk Demo School',
   openExceptionsCount = 0,
 }) => {
-  const { pathname, navigate, setPersona, showDemoPanel, setShowDemoPanel } = useRouter();
+  const { pathname, navigate, setPersona } = useRouter();
   const { colors, theme, toggleTheme, isDark } = useTheme();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [simulatorOpen, setSimulatorOpen] = useState(false);
 
   // Exact navigation structure requested in Section 6
   const navItems = [
@@ -98,7 +99,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             />
             <div>
               <div style={{ fontSize: '15px', fontWeight: 800, letterSpacing: '-0.02em', color: '#ffffff' }}>
-                School-GPS
+                BusLynk
               </div>
               <div style={{ fontSize: '10px', color: colors.sidebarTextMuted, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                 Safety &amp; Accountability
@@ -188,7 +189,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
         {/* Divider */}
         <div style={{ height: '1px', backgroundColor: colors.sidebarBorder, margin: '12px 0 10px 0' }} />
 
-        {/* DEMO Section (Section 6 & 37) */}
+        {/* Portals Section */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
           <div
             style={{
@@ -201,7 +202,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
               marginBottom: '2px',
             }}
           >
-            Demo
+            Portals
           </div>
 
           <button
@@ -224,7 +225,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
           >
             <UserRound size={15} strokeWidth={1.8} />
-            <span>Parent view</span>
+            <span>Parent Portal</span>
           </button>
 
           <button
@@ -247,29 +248,46 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
           >
             <UserCheck size={15} strokeWidth={1.8} />
-            <span>Attendant view</span>
+            <span>Attendant Scanner</span>
           </button>
 
           <button
-            onClick={() => setShowDemoPanel(!showDemoPanel)}
+            onClick={() => setSimulatorOpen(true)}
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '9px',
+              justifyContent: 'space-between',
               padding: '8px 12px',
               borderRadius: radii.sm,
-              border: `1px solid ${colors.sidebarBorder}`,
-              backgroundColor: 'rgba(255, 255, 255, 0.05)',
-              color: colors.sidebarText,
+              border: '1px solid rgba(37, 99, 235, 0.4)',
+              backgroundColor: 'rgba(37, 99, 235, 0.12)',
+              color: '#60a5fa',
               fontSize: '12px',
-              fontWeight: 600,
+              fontWeight: 700,
               cursor: 'pointer',
               textAlign: 'left',
-              marginTop: '4px',
+              marginTop: '6px',
             }}
+            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'rgba(37, 99, 235, 0.22)')}
+            onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'rgba(37, 99, 235, 0.12)')}
           >
-            <Sliders size={15} strokeWidth={2} />
-            <span>Demo mode</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Activity size={15} strokeWidth={2.2} />
+              <span>Pitch Simulator</span>
+            </div>
+            <span
+              style={{
+                fontSize: '9px',
+                fontWeight: 800,
+                padding: '1px 5px',
+                borderRadius: radii.full,
+                backgroundColor: '#2563EB',
+                color: '#ffffff',
+                letterSpacing: '0.04em',
+              }}
+            >
+              DEMO
+            </span>
           </button>
         </div>
       </aside>
@@ -330,25 +348,6 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             {isDark ? <Sun size={15} strokeWidth={2} /> : <Moon size={15} strokeWidth={2} />}
           </button>
 
-          <button
-            onClick={() => setShowDemoPanel(!showDemoPanel)}
-            style={{
-              padding: '6px 10px',
-              borderRadius: radii.sm,
-              backgroundColor: 'rgba(255, 255, 255, 0.12)',
-              color: '#ffffff',
-              border: 'none',
-              fontSize: '11px',
-              fontWeight: 600,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '4px',
-            }}
-          >
-            <Sliders size={13} strokeWidth={2} />
-            <span>Demo</span>
-          </button>
 
           <button
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
@@ -537,6 +536,9 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
           );
         })}
       </nav>
+
+      {/* 5. LIVE SCHOOL PITCH SIMULATOR CONTROLLER */}
+      <DemoControlPanel isOpen={simulatorOpen} onClose={() => setSimulatorOpen(false)} />
     </div>
   );
 };

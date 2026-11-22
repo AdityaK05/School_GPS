@@ -57,12 +57,64 @@ export const ExceptionsPage: React.FC<ExceptionsPageProps> = ({ apiClient }) => 
     },
   ]);
 
+  const formatExceptionTitle = (type: string): string => {
+    switch (type) {
+      case 'BOARDING_MISSING':
+        return 'Student Not Marked as Boarded';
+      case 'EXIT_MISSING':
+        return 'Student Exit Not Recorded';
+      case 'GPS_UNAVAILABLE':
+        return 'Bus GPS Not Updating';
+      case 'WRONG_BUS':
+        return 'Student Scanned on Wrong Bus';
+      case 'WRONG_STOP_EXIT':
+        return 'Exit Recorded at Unexpected Stop';
+      case 'DUPLICATE_SCAN':
+        return 'Duplicate RFID Scan';
+      default:
+        return type.replace(/_/g, ' ');
+    }
+  };
+
+  const formatActionRequired = (type: string): string => {
+    switch (type) {
+      case 'WRONG_BUS':
+        return 'Contact Bus Attendant immediately to transfer student to correct assigned bus.';
+      case 'EXIT_MISSING':
+        return 'Verify student physical presence or record manual confirmation with guardian.';
+      case 'GPS_UNAVAILABLE':
+        return 'Check cellular signal or hardware power for vehicle telemetry unit.';
+      case 'WRONG_STOP_EXIT':
+        return 'Confirm guardian authorization for drop-off at unexpected location.';
+      case 'BOARDING_MISSING':
+        return 'Verify whether student boarded or is absent today.';
+      default:
+        return 'Review incident details and record verification note before clearing.';
+    }
+  };
+
   useEffect(() => {
-    apiClient.getExceptions().then((apiEx) => {
-      if (apiEx && apiEx.length > 0) {
-        // Enriched list
-      }
-    }).catch(() => {});
+    apiClient
+      .getExceptions()
+      .then((apiEx) => {
+        if (apiEx && apiEx.length > 0) {
+          const mapped = apiEx.map((ex: any) => ({
+            id: ex.id,
+            title: formatExceptionTitle(ex.type),
+            type: ex.type,
+            severity: ex.severity || 'CRITICAL',
+            studentName: ex.studentId ? `Student ${ex.studentId === 'c1111111-1111-1111-1111-111111111101' ? 'Aarav Sharma' : ex.studentId === 'c1111111-1111-1111-1111-111111111103' ? 'Kabir Mehta' : ex.studentId.slice(0, 8)}` : 'Fleet Telemetry',
+            busNumber: 'Bus 12',
+            stopName: 'Sector 62 Corridor',
+            time: new Date(ex.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            description: ex.description || 'Deterministic safety policy alert flagged by safety engine.',
+            actionRequired: formatActionRequired(ex.type),
+            status: ex.status || 'OPEN',
+          }));
+          setExceptions(mapped);
+        }
+      })
+      .catch(() => {});
   }, [apiClient]);
 
   const filtered = exceptions.filter((e) => filter === 'ALL' || e.status === filter);

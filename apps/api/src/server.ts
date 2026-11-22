@@ -1,4 +1,5 @@
 import http from 'http';
+import { randomUUID } from 'crypto';
 import { URL } from 'url';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { successResponse, errorResponse, logger } from '@school-transport-platform/utils';
@@ -38,6 +39,7 @@ import { FcmNotificationProvider } from './domain/notifications/fcm.provider';
 import { ParentAssistantService } from './domain/ai/parent-assistant.service';
 import { GroqAIProvider } from './domain/ai/groq.provider';
 import { MockAIProvider } from './domain/ai/mock.provider';
+import { GeofenceArrivalService } from './services/geofence-arrival/geofence-arrival.service';
 
 // In-Memory Rate Limiter for DDoS & Brute-Force Protection
 interface RateLimitBucket {
@@ -85,6 +87,7 @@ export interface AppServices {
   auditService: AuditService;
   authMiddleware: AuthMiddleware;
   parentAssistantService: ParentAssistantService;
+  geofenceArrivalService: GeofenceArrivalService;
 }
 
 export interface CreateServicesOptions {
@@ -190,6 +193,15 @@ export function createServices(options?: CreateServicesOptions): AppServices {
 
   const parentAssistantService = new ParentAssistantService(container, aiProvider);
 
+  const geofenceArrivalService = new GeofenceArrivalService(
+    container.tripRepo,
+    container.routeRepo,
+    container.studentRepo,
+    container.busRepo,
+    notificationService
+  );
+  gpsService.setGeofenceArrivalService(geofenceArrivalService);
+
   return {
     container,
     journeyService,
@@ -206,6 +218,7 @@ export function createServices(options?: CreateServicesOptions): AppServices {
     auditService,
     authMiddleware,
     parentAssistantService,
+    geofenceArrivalService,
   };
 }
 
@@ -214,12 +227,22 @@ export function createServer(services: AppServices = createServices()): http.Ser
     const requestId = (req.headers['x-request-id'] as string) || `req_${Date.now()}`;
     res.setHeader('X-Request-Id', requestId);
     res.setHeader('Content-Type', 'application/json');
+
+    // Security Headers (Section 9 & 34)
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+
+    // CORS Whitelist & Origin Validation (Section 10)
+    const isProd = process.env.NODE_ENV === 'production';
     const allowedOrigins = [
+      'https://school-gps-admin.vercel.app',
       'https://school-gps-admin-adityak05s-projects.vercel.app',
-      'http://localhost:5173',
-      'http://localhost:3000',
-      'http://localhost:4173',
     ];
+    if (!isProd) {
+      allowedOrigins.push('http://localhost:5173', 'http://localhost:3000', 'http://localhost:4173');
+    }
     if (process.env.CORS_ORIGIN) {
       process.env.CORS_ORIGIN.split(',').forEach((o) => {
         const trimmed = o.trim();
@@ -228,17 +251,24 @@ export function createServer(services: AppServices = createServices()): http.Ser
     }
 
     const requestOrigin = (req.headers.origin as string) || '';
-    const corsOrigin =
-      allowedOrigins.includes(requestOrigin) || process.env.CORS_ORIGIN === '*'
-        ? (requestOrigin || '*')
-        : allowedOrigins[0];
+    const isOriginAllowed = allowedOrigins.includes(requestOrigin);
 
-    res.setHeader('Access-Control-Allow-Origin', corsOrigin);
+    if (isOriginAllowed) {
+      res.setHeader('Access-Control-Allow-Origin', requestOrigin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+    } else if (process.env.CORS_ORIGIN === '*' && !isProd) {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+    }
+
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Request-Id');
-    res.setHeader('Access-Control-Allow-Credentials', 'true');
 
     if (req.method === 'OPTIONS') {
+      if (requestOrigin && !isOriginAllowed && (!process.env.CORS_ORIGIN || process.env.CORS_ORIGIN !== '*')) {
+        res.writeHead(403);
+        res.end();
+        return;
+      }
       res.writeHead(204);
       res.end();
       return;
@@ -263,6 +293,7 @@ export function createServer(services: AppServices = createServices()): http.Ser
     const windowMs = 60000;
     if (path.includes('/rfid/')) rateLimit = 120;
     else if (path.includes('/gps/')) rateLimit = 300;
+    else if (path.includes('/ai/')) rateLimit = 30; // Protect AI assistant from abuse / quota exhaustion
     else if (path.includes('/health')) rateLimit = 120;
 
     if (!checkRateLimit(`${clientIp}:${path}`, rateLimit, windowMs)) {
@@ -270,10 +301,20 @@ export function createServer(services: AppServices = createServices()): http.Ser
       return sendJson(429, errorResponse('RATE_LIMIT_EXCEEDED', 'Too many requests. Rate limit exceeded, please retry shortly.'));
     }
 
+    // Enforce 1 MB Payload Size Limit (Section 36)
+    const MAX_PAYLOAD_BYTES = 1024 * 1024;
     const readBody = async (): Promise<unknown> => {
       return new Promise((resolve, reject) => {
         let body = '';
-        req.on('data', (chunk) => (body += chunk));
+        let byteLength = 0;
+        req.on('data', (chunk) => {
+          byteLength += chunk.length;
+          if (byteLength > MAX_PAYLOAD_BYTES) {
+            req.destroy();
+            return reject(new Error('PAYLOAD_TOO_LARGE'));
+          }
+          body += chunk;
+        });
         req.on('end', () => {
           if (!body) return resolve({});
           try {
@@ -306,6 +347,11 @@ export function createServer(services: AppServices = createServices()): http.Ser
         return sendJson(200, successResponse({ ready: true }));
       }
 
+      // Demo endpoints completely disabled in production before auth (zero surface leakage)
+      if (path === '/api/v1/demo/reset' && process.env.NODE_ENV === 'production') {
+        return sendJson(404, errorResponse('NOT_FOUND', 'Demo endpoints are disabled in production environment'));
+      }
+
       // 2. Authentication Enforcement
       const authResult = await services.authMiddleware.authenticate({
         headers: req.headers as Record<string, string | undefined>,
@@ -332,6 +378,7 @@ export function createServer(services: AppServices = createServices()): http.Ser
 
       // --- BUSES ---
       if (method === 'GET' && path === '/api/v1/buses') {
+        RbacGuard.requireRole(auth, ['SUPER_ADMIN', 'SCHOOL_ADMIN', 'TRANSPORT_MANAGER', 'ATTENDANT', 'DRIVER']);
         if (!auth.schoolId && !auth.isSuperAdmin) {
           return sendJson(403, errorResponse('FORBIDDEN', 'User has no school context'));
         }
@@ -411,22 +458,46 @@ export function createServer(services: AppServices = createServices()): http.Ser
         return sendJson(201, successResponse(trip));
       }
       if (method === 'POST' && path.match(/^\/api\/v1\/trips\/[^/]+\/start$/)) {
+        RbacGuard.requireRole(auth, ['SUPER_ADMIN', 'SCHOOL_ADMIN', 'TRANSPORT_MANAGER', 'ATTENDANT', 'DRIVER']);
         const tripId = path.split('/')[4];
+        const trip = await services.container.tripRepo.findById(tripId);
+        if (!trip) return sendJson(404, errorResponse('NOT_FOUND', 'Trip not found'));
+        if (auth.schoolId && trip.schoolId !== auth.schoolId) {
+          return sendJson(403, errorResponse('FORBIDDEN', 'Cross-tenant trip access prohibited'));
+        }
         const updated = await services.tripService.startTrip(tripId);
         return sendJson(200, successResponse(updated));
       }
       if (method === 'POST' && path.match(/^\/api\/v1\/trips\/[^/]+\/complete$/)) {
+        RbacGuard.requireRole(auth, ['SUPER_ADMIN', 'SCHOOL_ADMIN', 'TRANSPORT_MANAGER', 'ATTENDANT', 'DRIVER']);
         const tripId = path.split('/')[4];
+        const trip = await services.container.tripRepo.findById(tripId);
+        if (!trip) return sendJson(404, errorResponse('NOT_FOUND', 'Trip not found'));
+        if (auth.schoolId && trip.schoolId !== auth.schoolId) {
+          return sendJson(403, errorResponse('FORBIDDEN', 'Cross-tenant trip access prohibited'));
+        }
         const updated = await services.tripService.completeTrip(tripId);
         return sendJson(200, successResponse(updated));
       }
       if (method === 'GET' && path.match(/^\/api\/v1\/trips\/[^/]+\/manifest$/)) {
+        RbacGuard.requireRole(auth, ['SUPER_ADMIN', 'SCHOOL_ADMIN', 'TRANSPORT_MANAGER', 'ATTENDANT', 'DRIVER']);
         const tripId = path.split('/')[4];
+        const trip = await services.container.tripRepo.findById(tripId);
+        if (!trip) return sendJson(404, errorResponse('NOT_FOUND', 'Trip not found'));
+        if (auth.schoolId && trip.schoolId !== auth.schoolId) {
+          return sendJson(403, errorResponse('FORBIDDEN', 'Cross-tenant trip access prohibited'));
+        }
         const manifest = await services.container.tripRepo.findTripStudents(tripId);
         return sendJson(200, successResponse(manifest));
       }
       if (method === 'POST' && path.match(/^\/api\/v1\/trips\/[^/]+\/check-grace-period$/)) {
+        RbacGuard.requireRole(auth, ['SUPER_ADMIN', 'SCHOOL_ADMIN', 'TRANSPORT_MANAGER', 'ATTENDANT', 'DRIVER']);
         const tripId = path.split('/')[4];
+        const trip = await services.container.tripRepo.findById(tripId);
+        if (!trip) return sendJson(404, errorResponse('NOT_FOUND', 'Trip not found'));
+        if (auth.schoolId && trip.schoolId !== auth.schoolId) {
+          return sendJson(403, errorResponse('FORBIDDEN', 'Cross-tenant trip access prohibited'));
+        }
         const body = (((await readBody()) as any) || {}) as { currentTimeMs?: number };
         const exceptions = await services.journeyService.evaluateExitMissingGracePeriod(tripId, body.currentTimeMs);
         return sendJson(200, successResponse(exceptions));
@@ -434,6 +505,7 @@ export function createServer(services: AppServices = createServices()): http.Ser
 
       // --- STUDENTS & ASSIGNMENTS ---
       if (method === 'GET' && path === '/api/v1/students') {
+        RbacGuard.requireRole(auth, ['SUPER_ADMIN', 'SCHOOL_ADMIN', 'TRANSPORT_MANAGER']);
         const students = await services.container.studentRepo.findBySchool(auth.schoolId || '');
         return sendJson(200, successResponse(students));
       }
@@ -459,9 +531,10 @@ export function createServer(services: AppServices = createServices()): http.Ser
 
       // --- JOURNEY EVENTS INGESTION (Primary Event Engine) ---
       if (method === 'POST' && path === '/api/v1/journey-events') {
+        RbacGuard.requireRole(auth, ['SUPER_ADMIN', 'SCHOOL_ADMIN', 'TRANSPORT_MANAGER', 'ATTENDANT', 'DRIVER']);
         const body = IngestJourneyEventSchema.parse(await readBody());
         const result = await services.journeyService.processEvent({
-          id: `evt_${Date.now()}`,
+          id: randomUUID(),
           idempotencyKey: body.idempotencyKey,
           schoolId: auth.schoolId || '00000000-0000-0000-0000-000000000000',
           tripId: body.tripId,
@@ -483,6 +556,7 @@ export function createServer(services: AppServices = createServices()): http.Ser
 
       // --- BATCH OFFLINE JOURNEY EVENTS SYNC ---
       if (method === 'POST' && path === '/api/v1/journey-events/batch') {
+        RbacGuard.requireRole(auth, ['SUPER_ADMIN', 'SCHOOL_ADMIN', 'TRANSPORT_MANAGER', 'ATTENDANT', 'DRIVER']);
         const body = BatchJourneyEventsSchema.parse(await readBody());
         const accepted: string[] = [];
         const rejected: Array<{ idempotencyKey: string; error: string }> = [];
@@ -495,7 +569,7 @@ export function createServer(services: AppServices = createServices()): http.Ser
               busId = trip ? trip.busId : '00000000-0000-0000-0000-000000000000';
             }
             await services.journeyService.processEvent({
-              id: `evt_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+              id: randomUUID(),
               idempotencyKey: evt.idempotencyKey,
               schoolId: auth.schoolId || '00000000-0000-0000-0000-000000000000',
               tripId: evt.tripId,
@@ -555,6 +629,7 @@ export function createServer(services: AppServices = createServices()): http.Ser
 
       // --- EXCEPTIONS RESOLUTION ---
       if (method === 'GET' && path === '/api/v1/exceptions') {
+        RbacGuard.requireRole(auth, ['SUPER_ADMIN', 'SCHOOL_ADMIN', 'TRANSPORT_MANAGER', 'ATTENDANT']);
         const exceptions = await services.container.exceptionRepo.findBySchool(auth.schoolId || '');
         return sendJson(200, successResponse(exceptions));
       }
@@ -579,6 +654,7 @@ export function createServer(services: AppServices = createServices()): http.Ser
 
       // --- DASHBOARD OVERVIEW & LIVE FLEET ---
       if (method === 'GET' && path === '/api/v1/dashboard/overview') {
+        RbacGuard.requireRole(auth, ['SUPER_ADMIN', 'SCHOOL_ADMIN', 'TRANSPORT_MANAGER']);
         const schoolId = auth.schoolId || '';
         const buses = await services.container.busRepo.findBySchool(schoolId);
         const students = await services.container.studentRepo.findBySchool(schoolId);
@@ -611,10 +687,8 @@ export function createServer(services: AppServices = createServices()): http.Ser
 
       // --- PARENT / GUARDIAN PORTAL ENDPOINTS ---
       if (method === 'GET' && path === '/api/v1/parent/children') {
-        let children = await services.container.studentRepo.findStudentsByGuardianUser(auth.userId);
-        if (children.length === 0 && auth.schoolId) {
-          children = await services.container.studentRepo.findBySchool(auth.schoolId);
-        }
+        // Enforce strict parent-child ownership: Parents can ONLY access their own linked children
+        const children = await services.container.studentRepo.findStudentsByGuardianUser(auth.userId);
 
         const enriched = await Promise.all(
           children.map(async (child) => {
@@ -631,7 +705,7 @@ export function createServer(services: AppServices = createServices()): http.Ser
                 new Date().toISOString().split('T')[0]
               );
               activeTrip = trips.find((t) => t.routeId === assignment.routeId && t.status !== 'COMPLETED') || null;
-              if (!activeTrip) {
+              if (!activeTrip && process.env.NODE_ENV !== 'production') {
                 const busTrip = await services.container.tripRepo.findActiveTripByBus('66666666-6666-6666-6666-666666666612');
                 if (busTrip && busTrip.status !== 'COMPLETED') activeTrip = busTrip;
               }
@@ -685,6 +759,15 @@ export function createServer(services: AppServices = createServices()): http.Ser
           return sendJson(403, errorResponse('FORBIDDEN', 'Cross-tenant student access prohibited'));
         }
 
+        // IDOR / BOLA Prevention: Verify parent is the guardian of this student
+        if (auth.role === 'PARENT') {
+          const authorizedChildren = await services.container.studentRepo.findStudentsByGuardianUser(auth.userId);
+          const isOwnChild = authorizedChildren.some((c) => c.id === studentId);
+          if (!isOwnChild) {
+            return sendJson(403, errorResponse('FORBIDDEN', 'Access denied: You are not authorized to view this student journey'));
+          }
+        }
+
         const assignment = await services.container.studentRepo.findAssignment(studentId);
         let activeTrip = null;
         let bus = null;
@@ -703,7 +786,7 @@ export function createServer(services: AppServices = createServices()): http.Ser
             new Date().toISOString().split('T')[0]
           );
           activeTrip = trips.find((t) => t.routeId === assignment.routeId && t.status !== 'COMPLETED') || null;
-          if (!activeTrip) {
+          if (!activeTrip && process.env.NODE_ENV !== 'production') {
             const busTrip = await services.container.tripRepo.findActiveTripByBus('66666666-6666-6666-6666-666666666612');
             if (busTrip && busTrip.status !== 'COMPLETED') activeTrip = busTrip;
           }
@@ -756,6 +839,15 @@ export function createServer(services: AppServices = createServices()): http.Ser
           return sendJson(403, errorResponse('FORBIDDEN', 'Cross-tenant student access prohibited'));
         }
 
+        // IDOR / BOLA Prevention: Verify parent is the guardian of this student
+        if (auth.role === 'PARENT') {
+          const authorizedChildren = await services.container.studentRepo.findStudentsByGuardianUser(auth.userId);
+          const isOwnChild = authorizedChildren.some((c) => c.id === studentId);
+          if (!isOwnChild) {
+            return sendJson(403, errorResponse('FORBIDDEN', 'Access denied: You are not authorized to view this student history'));
+          }
+        }
+
         const events = await services.container.journeyRepo.findEventsByStudent(studentId);
         const mapped = events.map((e) => ({
           id: e.id,
@@ -775,6 +867,10 @@ export function createServer(services: AppServices = createServices()): http.Ser
 
       if (method === 'PATCH' && path.match(/^\/api\/v1\/parent\/notifications\/[^/]+\/read$/)) {
         const notifId = path.split('/')[5];
+        const userNotifs = await services.container.notificationRepo.findByUser(auth.userId);
+        if (!userNotifs.some((n) => n.id === notifId) && !auth.isSuperAdmin) {
+          return sendJson(403, errorResponse('FORBIDDEN', 'Access denied: Notification does not belong to authenticated user'));
+        }
         const updated = await services.container.notificationRepo.update(notifId, {
           readAt: new Date().toISOString(),
         });
@@ -812,6 +908,120 @@ export function createServer(services: AppServices = createServices()): http.Ser
         );
       }
 
+      // --- GPS GEOFENCE STOP ARRIVAL & PARENT NOTIFICATION ---
+      if (method === 'POST' && path === '/api/v1/gps/stop-arrival') {
+        const body = (await readBody()) as {
+          deviceId?: string;
+          latitude: number;
+          longitude: number;
+          speed?: number;
+          heading?: number;
+          accuracy?: number;
+          recordedAt?: string;
+          tripId?: string;
+        };
+
+        if (!body || body.latitude === undefined || body.longitude === undefined || !body.deviceId) {
+          return sendJson(400, errorResponse('VALIDATION_ERROR', 'deviceId, latitude, and longitude are required'));
+        }
+
+        if (isNaN(body.latitude) || body.latitude < -90 || body.latitude > 90) {
+          return sendJson(400, errorResponse('VALIDATION_ERROR', 'latitude must be a valid number between -90 and +90'));
+        }
+        if (isNaN(body.longitude) || body.longitude < -180 || body.longitude > 180) {
+          return sendJson(400, errorResponse('VALIDATION_ERROR', 'longitude must be a valid number between -180 and +180'));
+        }
+
+        const device = await services.container.deviceRepo.findGpsByExternalId(body.deviceId);
+        if (!device) {
+          return sendJson(404, errorResponse('NOT_FOUND', `Unregistered GPS device: ${body.deviceId}`));
+        }
+        if (device.status === 'DECOMMISSIONED' || device.status === 'INACTIVE') {
+          return sendJson(403, errorResponse('FORBIDDEN', `GPS device ${body.deviceId} is ${device.status.toLowerCase()}`));
+        }
+
+        const bus = await services.container.busRepo.findById(device.busId);
+        if (!bus) {
+          return sendJson(404, errorResponse('NOT_FOUND', `Associated bus ${device.busId} not found`));
+        }
+
+        const alertResult = await services.geofenceArrivalService.evaluateLocation({
+          busId: bus.id,
+          tripId: body.tripId,
+          schoolId: bus.schoolId,
+          latitude: body.latitude,
+          longitude: body.longitude,
+          speed: body.speed,
+          recordedAt: body.recordedAt || new Date().toISOString(),
+        });
+
+        return sendJson(
+          200,
+          successResponse(
+            alertResult || {
+              stopReached: false,
+              debounced: false,
+              studentsNotified: [],
+              message: 'Bus is in transit between corridor stops',
+            }
+          )
+        );
+      }
+
+      // --- DEMO LIFECYCLE & RESET ---
+      if (method === 'POST' && path === '/api/v1/demo/reset') {
+        if (process.env.NODE_ENV === 'production') {
+          return sendJson(404, errorResponse('NOT_FOUND', 'Demo endpoints are disabled in production environment'));
+        }
+        RbacGuard.requireRole(auth, ['SUPER_ADMIN', 'SCHOOL_ADMIN']);
+
+        GeofenceArrivalService.clearDebounceCache();
+        const demoTripId = '88888888-8888-8888-8888-888888888801';
+        const demoSchoolId = '11111111-1111-1111-1111-111111111111';
+        const demoStudentId = 'c1111111-1111-1111-1111-111111111101';
+
+        // 1. Reset Trip State
+        const existingTrip = await services.container.tripRepo.findById(demoTripId);
+        if (existingTrip) {
+          await services.container.tripRepo.update(demoTripId, {
+            status: 'SCHEDULED',
+            startedAt: null as any,
+            completedAt: null as any,
+          });
+        }
+
+        // 2. Reset Trip Manifest Records
+        try {
+          const tripStudents = await services.container.tripRepo.findTripStudents(demoTripId);
+          for (const ts of tripStudents) {
+            await services.container.tripRepo.updateTripStudent(ts.id, {
+              boardingStatus: 'PENDING',
+              exitStatus: 'PENDING',
+              actualBoardingTimestamp: undefined,
+              actualExitTimestamp: undefined,
+              stopReachedTimestamp: undefined,
+            });
+          }
+        } catch {}
+
+        // 3. Reset Journey State
+        try {
+          const existingState = await services.container.journeyRepo.getStudentJourneyState(demoStudentId, demoTripId);
+          await services.container.journeyRepo.upsertStudentJourneyState({
+            id: existingState?.id || 'a4444444-1111-1111-1111-111111111101',
+            schoolId: demoSchoolId,
+            tripId: demoTripId,
+            studentId: demoStudentId,
+            state: 'EXPECTED',
+            updatedAt: new Date().toISOString(),
+          });
+        } catch (err: any) {
+          logger.warn('Failed to reset journey state', { error: err.message });
+        }
+
+        return sendJson(200, successResponse({ reset: true, message: 'Demo environment reset to initial state' }));
+      }
+
       // Default Not Found
       return sendJson(404, errorResponse('NOT_FOUND', `Route ${method} ${path} not found`));
     } catch (err: any) {
@@ -822,10 +1032,16 @@ export function createServer(services: AppServices = createServices()): http.Ser
       if (err.message && err.message.startsWith('TENANT_ACCESS_DENIED')) {
         return sendJson(403, errorResponse('TENANT_ACCESS_DENIED', err.message));
       }
+      if (err.message === 'PAYLOAD_TOO_LARGE') {
+        return sendJson(413, errorResponse('PAYLOAD_TOO_LARGE', 'Request payload exceeds maximum allowed size (1 MB)'));
+      }
       if (err.name === 'ZodError') {
         return sendJson(400, errorResponse('VALIDATION_ERROR', 'Request validation failed', err.errors));
       }
-      return sendJson(500, errorResponse('INTERNAL_SERVER_ERROR', err.message || 'An unexpected error occurred'));
+      const safeMessage = process.env.NODE_ENV === 'production'
+        ? 'An unexpected internal server error occurred'
+        : (err.message || 'An unexpected error occurred');
+      return sendJson(500, errorResponse('INTERNAL_SERVER_ERROR', safeMessage));
     }
   });
 

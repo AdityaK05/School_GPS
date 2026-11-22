@@ -1,29 +1,42 @@
 import React, { useState } from 'react';
 import { useTheme } from '../theme/ThemeContext';
 import { radii, shadows } from '../theme/design-system';
-import { RfidIcon } from './ui/RfidIcon';
 import {
-  Sliders,
   Play,
-  CheckCheck,
   Navigation,
+  UserCheck,
   MapPin,
+  LogOut,
+  CheckCircle2,
+  RotateCcw,
   TriangleAlert,
   Radio,
-  RotateCcw,
+  ClockAlert,
+  ShieldAlert,
   X,
-  ShieldCheck,
+  Server,
+  Activity,
   Check,
 } from 'lucide-react';
-
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'https://school-gps-api.onrender.com';
-const DEMO_TOKEN = 'test-token:22222222-2222-2222-2222-222222222222:SCHOOL_ADMIN:11111111-1111-1111-1111-111111111111';
 
 interface DemoControlPanelProps {
   isOpen: boolean;
   onClose: () => void;
-  onActionComplete?: (actionName: string, result: any) => void;
+  onActionComplete?: () => void;
 }
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL || 'https://school-gps-api.onrender.com';
+const DEMO_TOKEN = 'test-token:22222222-2222-2222-2222-222222222222:SCHOOL_ADMIN:11111111-1111-1111-1111-111111111111';
+
+// Authoritative Demo Entities
+const DEMO_TRIP_ID = '88888888-8888-8888-8888-888888888801';
+const DEMO_BUS_ID = '66666666-6666-6666-6666-666666666612';
+const DEMO_GPS_DEVICE = 'GPS-BUS-12-TELT';
+const DEMO_RFID_READER = 'RFID-BUS-12-GATE';
+const DEMO_STUDENT_CARD = 'CARD-AARAV-01'; // Aarav Sharma (Assigned to Bus 12)
+const WRONG_BUS_CARD = 'CARD-KABIR-99';   // Kabir Mehta (Assigned to Bus 08)
+const STOP_1_SECTOR_62 = 'b1111111-1111-1111-1111-111111111101';
+const STOP_CAMPUS = 'b1111111-1111-1111-1111-111111111104';
 
 export const DemoControlPanel: React.FC<DemoControlPanelProps> = ({
   isOpen,
@@ -32,528 +45,597 @@ export const DemoControlPanel: React.FC<DemoControlPanelProps> = ({
 }) => {
   const { colors, isDark } = useTheme();
   const [loadingAction, setLoadingAction] = useState<string | null>(null);
-  const [lastLog, setLastLog] = useState<{ message: string; type: 'success' | 'error' | 'info'; timestamp: string } | null>(null);
+  const [waypointStep, setWaypointStep] = useState<number>(0);
+  const [lastLog, setLastLog] = useState<{
+    message: string;
+    type: 'success' | 'error' | 'info';
+    timestamp: string;
+  } | null>(null);
 
   if (!isOpen) return null;
 
-  const executeApi = async (actionName: string, endpoint: string, method: string, payload?: any) => {
+  const executeApi = async (
+    actionName: string,
+    endpoint: string,
+    method = 'POST',
+    body?: unknown
+  ) => {
     setLoadingAction(actionName);
+    const timeStr = new Date().toLocaleTimeString();
     try {
       const res = await fetch(`${API_BASE}${endpoint}`, {
         method,
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${DEMO_TOKEN}`,
+          Authorization: `Bearer ${DEMO_TOKEN}`,
         },
-        body: payload ? JSON.stringify(payload) : undefined,
+        body: body ? JSON.stringify(body) : undefined,
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error?.message || `API error ${res.status}`);
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success !== false) {
+        setLastLog({
+          message: `${actionName}: Verified by Backend Engine`,
+          type: 'success',
+          timestamp: timeStr,
+        });
+        if (onActionComplete) onActionComplete();
+      } else {
+        const errMsg = json.error?.message || json.message || `HTTP ${res.status}`;
+        setLastLog({
+          message: `${actionName} Error: ${errMsg}`,
+          type: 'error',
+          timestamp: timeStr,
+        });
       }
-
-      const log = {
-        message: `Action [${actionName}] executed successfully.`,
-        type: 'success' as const,
-        timestamp: new Date().toLocaleTimeString(),
-      };
-      setLastLog(log);
-      if (onActionComplete) onActionComplete(actionName, data);
     } catch (err: any) {
-      console.error(`Demo action [${actionName}] error:`, err);
       setLastLog({
-        message: `Action [${actionName}] failed: ${err.message}`,
-        type: 'error' as const,
-        timestamp: new Date().toLocaleTimeString(),
+        message: `${actionName} Network Error: ${err.message}`,
+        type: 'error',
+        timestamp: timeStr,
       });
     } finally {
       setLoadingAction(null);
     }
   };
 
-  const generateUuid = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    const v = c === 'x' ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
-  });
-
+  // 1. Core School Journey Steps
   const handleStartTrip = () => {
-    executeApi('Start Trip', '/api/v1/trips/88888888-8888-8888-8888-888888888801/start', 'POST');
+    executeApi('Start Trip', `/api/v1/trips/${DEMO_TRIP_ID}/start`, 'POST');
   };
 
-  const handleMoveBus = (waypointIdx: number) => {
-    const coords = [
-      { lat: 28.6280, lng: 77.3649, speed: 38 },
-      { lat: 28.6320, lng: 77.3680, speed: 44 },
-      { lat: 28.6360, lng: 77.3715, speed: 32 },
-      { lat: 28.6410, lng: 77.3780, speed: 41 },
-      { lat: 28.6495, lng: 77.3890, speed: 0 },
+  const handleMoveBus = () => {
+    const waypoints = [
+      { lat: 28.6280, lng: 77.3649, speed: 32, label: 'Sector 62 Metro' },
+      { lat: 28.6320, lng: 77.3680, speed: 44, label: 'Mid-Corridor Express' },
+      { lat: 28.6360, lng: 77.3715, speed: 28, label: 'Shipra Sun City' },
+      { lat: 28.6410, lng: 77.3780, speed: 36, label: 'Indirapuram' },
+      { lat: 28.6495, lng: 77.3890, speed: 12, label: 'Approaching Campus' },
     ];
-    const pt = coords[waypointIdx] || coords[1];
+    const nextIdx = (waypointStep + 1) % waypoints.length;
+    setWaypointStep(nextIdx);
+    const pt = waypoints[nextIdx];
 
-    executeApi('Move Bus GPS', '/api/v1/gps/events', 'POST', {
-      deviceId: 'GPS-BUS-12-TELT',
+    executeApi(`Move Bus -> ${pt.label}`, '/api/v1/gps/events', 'POST', {
+      deviceId: DEMO_GPS_DEVICE,
       latitude: pt.lat,
       longitude: pt.lng,
       speed: pt.speed,
-      heading: 84.0,
       recordedAt: new Date().toISOString(),
+    });
+  };
+
+  const handleBoardStudent = () => {
+    executeApi('RFID Boarding: Aarav Sharma', '/api/v1/rfid/scan', 'POST', {
+      readerHardwareId: DEMO_RFID_READER,
+      cardId: DEMO_STUDENT_CARD,
     });
   };
 
   const handleReachStop = () => {
-    executeApi('Reach Stop (Sector 62)', '/api/v1/journey-events', 'POST', {
-      tripId: '88888888-8888-8888-8888-888888888801',
-      busId: '66666666-6666-6666-6666-666666666612',
-      stopId: 's1111111-1111-1111-1111-111111111101',
+    executeApi('Bus Reached Stop (Sector 62)', '/api/v1/journey-events', 'POST', {
+      tripId: DEMO_TRIP_ID,
+      busId: DEMO_BUS_ID,
+      stopId: STOP_1_SECTOR_62,
       eventType: 'BUS_REACHED_STOP',
       eventTimestamp: new Date().toISOString(),
-      idempotencyKey: generateUuid(),
+      idempotencyKey: crypto.randomUUID(),
       source: 'GPS',
-      deviceId: 'GPS-BUS-12-TELT',
+      deviceId: DEMO_GPS_DEVICE,
     });
   };
 
-  const handleSimulateBoardingAarav = () => {
-    executeApi('RFID Boarding: Aarav', '/api/v1/rfid/scan', 'POST', {
-      readerHardwareId: 'RFID-BUS-12-GATE',
-      cardId: 'CARD-AARAV-01',
-      scanTimestamp: new Date().toISOString(),
-      idempotencyKey: generateUuid(),
-    });
-  };
-
-  const handleSimulateExitAarav = () => {
-    executeApi('RFID Exit: Aarav', '/api/v1/journey-events', 'POST', {
-      tripId: '88888888-8888-8888-8888-888888888801',
-      busId: '66666666-6666-6666-6666-666666666612',
-      studentId: 'c1111111-1111-1111-1111-111111111101',
-      stopId: 's1111111-1111-1111-1111-111111111104',
-      eventType: 'STUDENT_EXIT',
-      eventTimestamp: new Date().toISOString(),
-      idempotencyKey: generateUuid(),
-      source: 'RFID',
-      deviceId: 'RFID-BUS-12-GATE',
-    });
-  };
-
-  const handleWrongBusTest = () => {
-    executeApi('Wrong Bus Scan: Kabir on Bus 12', '/api/v1/rfid/scan', 'POST', {
-      readerHardwareId: 'RFID-BUS-12-GATE',
-      cardId: 'CARD-KABIR-99',
-      scanTimestamp: new Date().toISOString(),
-      idempotencyKey: generateUuid(),
-    });
-  };
-
-  const handleMissingExitTest = () => {
-    executeApi('Check Missing Exit Grace Period', '/api/v1/trips/88888888-8888-8888-8888-888888888801/check-grace-period', 'POST', {
-      currentTimeMs: Date.now() + 6 * 60 * 1000,
-    });
-  };
-
-  const handleGpsOffline = () => {
-    const staleTime = new Date(Date.now() - 120 * 1000).toISOString();
-    executeApi('Simulate GPS Stale (>60s)', '/api/v1/gps/events', 'POST', {
-      deviceId: 'GPS-BUS-12-TELT',
-      latitude: 28.6320,
-      longitude: 77.3680,
-      speed: 0,
-      recordedAt: staleTime,
-    });
-  };
-
-  const handleGpsRecovered = () => {
-    executeApi('Simulate GPS Recovered', '/api/v1/gps/events', 'POST', {
-      deviceId: 'GPS-BUS-12-TELT',
-      latitude: 28.6360,
-      longitude: 77.3715,
-      speed: 38,
-      recordedAt: new Date().toISOString(),
+  const handleExitStudent = () => {
+    executeApi('RFID Exit: Aarav Sharma', '/api/v1/rfid/scan', 'POST', {
+      readerHardwareId: DEMO_RFID_READER,
+      cardId: DEMO_STUDENT_CARD,
     });
   };
 
   const handleCompleteTrip = () => {
-    executeApi('Complete Trip', '/api/v1/trips/88888888-8888-8888-8888-888888888801/complete', 'POST');
+    executeApi('Complete Trip', `/api/v1/trips/${DEMO_TRIP_ID}/complete`, 'POST');
   };
 
   const handleResetDemo = () => {
-    executeApi('Reset Demo to Clean State', '/api/v1/trips/88888888-8888-8888-8888-888888888801/start', 'POST');
+    setWaypointStep(0);
+    executeApi('Reset Demo to Initial State', '/api/v1/demo/reset', 'POST');
+  };
+
+  // 2. Safety Demonstrations
+  const handleWrongBus = () => {
+    executeApi('Safety Alert: Wrong Bus Scan', '/api/v1/rfid/scan', 'POST', {
+      readerHardwareId: DEMO_RFID_READER,
+      cardId: WRONG_BUS_CARD,
+    });
+  };
+
+  const handleDuplicateRfid = () => {
+    executeApi('Warning: Duplicate RFID Scan', '/api/v1/rfid/scan', 'POST', {
+      readerHardwareId: DEMO_RFID_READER,
+      cardId: DEMO_STUDENT_CARD,
+    });
+  };
+
+  const handleGpsOffline = () => {
+    executeApi('Warning: Bus GPS Stale (>60s)', '/api/v1/gps/events', 'POST', {
+      deviceId: DEMO_GPS_DEVICE,
+      latitude: 28.6280,
+      longitude: 77.3649,
+      speed: 0,
+      recordedAt: new Date(Date.now() - 300000).toISOString(),
+    });
+  };
+
+  const handleGpsRecovered = () => {
+    executeApi('GPS Signal Restored', '/api/v1/gps/events', 'POST', {
+      deviceId: DEMO_GPS_DEVICE,
+      latitude: 28.6320,
+      longitude: 77.3680,
+      speed: 40,
+      recordedAt: new Date().toISOString(),
+    });
+  };
+
+  const handleMissingExit = () => {
+    executeApi('Critical: Missing Student Exit Check', `/api/v1/trips/${DEMO_TRIP_ID}/check-grace-period`, 'POST');
+  };
+
+  const handleWrongStopExit = () => {
+    executeApi('Critical: Exit at Unexpected Stop', '/api/v1/journey-events', 'POST', {
+      tripId: DEMO_TRIP_ID,
+      busId: DEMO_BUS_ID,
+      studentId: 'c1111111-1111-1111-1111-111111111101',
+      stopId: 'b1111111-1111-1111-1111-111111111102',
+      eventType: 'STUDENT_EXIT',
+      eventTimestamp: new Date().toISOString(),
+      idempotencyKey: crypto.randomUUID(),
+      source: 'RFID',
+      deviceId: DEMO_RFID_READER,
+    });
   };
 
   return (
     <div
       style={{
         position: 'fixed',
-        bottom: '20px',
-        right: '20px',
-        width: 'min(92vw, 380px)',
+        bottom: '24px',
+        right: '24px',
+        width: '420px',
+        maxWidth: '92vw',
+        maxHeight: '88vh',
         backgroundColor: colors.card,
-        border: `1px solid ${colors.border}`,
         borderRadius: radii.lg,
-        boxShadow: isDark
-          ? '0 20px 45px rgba(0, 0, 0, 0.6), 0 4px 12px rgba(0, 0, 0, 0.4)'
-          : '0 20px 45px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.06)',
-        zIndex: 9999,
-        color: colors.textPrimary,
-        fontFamily: "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif",
+        border: `1px solid ${colors.border}`,
+        boxShadow: shadows.lg,
+        zIndex: 1000,
+        display: 'flex',
+        flexDirection: 'column',
         overflow: 'hidden',
-        animation: 'slide-up 0.25s ease-out',
+        fontSize: '13px',
       }}
     >
-      <style>{`
-        @keyframes slide-up {
-          from { transform: translateY(30px); opacity: 0; }
-          to { transform: translateY(0); opacity: 1; }
-        }
-      `}</style>
-
-      {/* Header (Section 6 & 37: Calm, Professional) */}
+      {/* Header with Clear Distinction Banner */}
       <div
         style={{
-          padding: '12px 16px',
-          backgroundColor: colors.sidebar,
-          borderBottom: `1px solid ${colors.sidebarBorder}`,
+          padding: '14px 18px',
+          backgroundColor: '#0F172A',
+          color: '#ffffff',
           display: 'flex',
-          justifyContent: 'space-between',
           alignItems: 'center',
+          justifyContent: 'space-between',
+          borderBottom: '1px solid rgba(255, 255, 255, 0.1)',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <Sliders size={16} strokeWidth={2.2} color="#ffffff" />
+          <Activity size={18} color="#2563EB" strokeWidth={2.4} />
           <div>
-            <div style={{ fontSize: '13px', fontWeight: 700, color: '#ffffff' }}>Demo Operator Console</div>
-            <div style={{ fontSize: '10px', color: '#94a3b8' }}>Real Event Pipeline &amp; Safety Engine</div>
+            <div style={{ fontWeight: 800, fontSize: '13px', letterSpacing: '-0.01em' }}>
+              BusLynk Pitch Simulator
+            </div>
+            <div style={{ fontSize: '10px', color: '#94a3b8', fontWeight: 600 }}>
+              Live Presentation Controller
+            </div>
           </div>
         </div>
-
         <button
           onClick={onClose}
+          title="Close Pitch Simulator"
           style={{
             background: 'none',
             border: 'none',
-            color: '#cbd5e1',
+            color: '#94a3b8',
             cursor: 'pointer',
-            padding: '2px 4px',
-            borderRadius: '4px',
+            padding: '4px',
             display: 'flex',
             alignItems: 'center',
           }}
-          aria-label="Close demo panel"
         >
-          <X size={16} strokeWidth={2} />
+          <X size={18} />
         </button>
       </div>
 
-      {/* Scenario Indicator */}
+      {/* Architecture Honesty Banner (Mandatory per Section 5) */}
       <div
         style={{
-          padding: '9px 16px',
-          backgroundColor: colors.primaryLight,
-          borderBottom: `1px solid ${colors.primaryBorder}`,
+          padding: '8px 14px',
+          backgroundColor: 'rgba(37, 99, 235, 0.08)',
+          borderBottom: `1px solid ${colors.border}`,
           fontSize: '11px',
           color: colors.primary,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          fontWeight: 600,
         }}
       >
-        Scenario: <strong style={{ color: colors.textPrimary }}>Bus 12 (North Corridor)</strong> &bull; Student: <strong style={{ color: colors.primary }}>Aarav Sharma</strong>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <Radio size={13} strokeWidth={2.2} />
+          <span>SIMULATED HARDWARE FEED</span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', color: colors.textSecondary }}>
+          <Server size={12} />
+          <span style={{ fontSize: '10px' }}>REAL EVENT ENGINE</span>
+        </div>
       </div>
 
-      {/* Action Buttons Grid */}
-      <div style={{ padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '420px', overflowY: 'auto' }}>
-        {/* Step 1: Trip Controls */}
-        <div style={{ fontSize: '10px', fontWeight: 700, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-          1. Trip Lifecycle
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-          <button
-            onClick={handleStartTrip}
-            disabled={!!loadingAction}
-            style={{
-              padding: '8px 10px',
-              borderRadius: radii.sm,
-              backgroundColor: colors.successLight,
-              border: `1px solid ${colors.successBorder}`,
-              color: colors.success,
-              fontSize: '11px',
-              fontWeight: 700,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '6px',
-            }}
-          >
-            <Play size={12} strokeWidth={2.4} />
-            <span>Start Trip</span>
-          </button>
+      {/* Main Interactive Controls */}
+      <div style={{ padding: '16px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '14px', flex: 1 }}>
+        {/* Section A: Deterministic Standard Journey */}
+        <div>
+          <div style={{ fontSize: '11px', fontWeight: 700, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '8px' }}>
+            1. Standard School Journey (BUS-12)
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+            <button
+              onClick={handleStartTrip}
+              disabled={!!loadingAction}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '9px 12px',
+                borderRadius: radii.md,
+                backgroundColor: colors.card,
+                border: `1px solid ${colors.border}`,
+                color: colors.textPrimary,
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <Play size={14} color="#2563EB" strokeWidth={2.2} />
+              <span>Start Trip</span>
+            </button>
 
-          <button
-            onClick={handleCompleteTrip}
-            disabled={!!loadingAction}
-            style={{
-              padding: '8px 10px',
-              borderRadius: radii.sm,
-              backgroundColor: colors.bg,
-              border: `1px solid ${colors.border}`,
-              color: colors.textSecondary,
-              fontSize: '11px',
-              fontWeight: 600,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '6px',
-            }}
-          >
-            <CheckCheck size={12} strokeWidth={2.2} />
-            <span>Complete Trip</span>
-          </button>
-        </div>
+            <button
+              onClick={handleMoveBus}
+              disabled={!!loadingAction}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '9px 12px',
+                borderRadius: radii.md,
+                backgroundColor: colors.card,
+                border: `1px solid ${colors.border}`,
+                color: colors.textPrimary,
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <Navigation size={14} color="#2563EB" strokeWidth={2.2} />
+              <span>Move Bus (GPS)</span>
+            </button>
 
-        {/* Step 2: Bus Movement & Stops */}
-        <div style={{ fontSize: '10px', fontWeight: 700, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: '0.05em', marginTop: '4px' }}>
-          2. Bus Telematics &amp; Stops
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-          <button
-            onClick={() => handleMoveBus(1)}
-            disabled={!!loadingAction}
-            style={{
-              padding: '8px 10px',
-              borderRadius: radii.sm,
-              backgroundColor: colors.bg,
-              border: `1px solid ${colors.border}`,
-              color: colors.primary,
-              fontSize: '11px',
-              fontWeight: 600,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '6px',
-            }}
-          >
-            <Navigation size={12} strokeWidth={2} />
-            <span>Move Bus</span>
-          </button>
+            <button
+              onClick={handleBoardStudent}
+              disabled={!!loadingAction}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '9px 12px',
+                borderRadius: radii.md,
+                backgroundColor: colors.card,
+                border: `1px solid ${colors.border}`,
+                color: colors.textPrimary,
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <UserCheck size={14} color="#16a34a" strokeWidth={2.2} />
+              <span>Board Aarav (RFID)</span>
+            </button>
 
-          <button
-            onClick={handleReachStop}
-            disabled={!!loadingAction}
-            style={{
-              padding: '8px 10px',
-              borderRadius: radii.sm,
-              backgroundColor: colors.bg,
-              border: `1px solid ${colors.border}`,
-              color: colors.primary,
-              fontSize: '11px',
-              fontWeight: 600,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '6px',
-            }}
-          >
-            <MapPin size={12} strokeWidth={2} />
-            <span>Reach Stop #1</span>
-          </button>
-        </div>
+            <button
+              onClick={handleReachStop}
+              disabled={!!loadingAction}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '9px 12px',
+                borderRadius: radii.md,
+                backgroundColor: colors.card,
+                border: `1px solid ${colors.border}`,
+                color: colors.textPrimary,
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <MapPin size={14} color="#2563EB" strokeWidth={2.2} />
+              <span>Reach Stop</span>
+            </button>
 
-        {/* Step 3: RFID Scans (Boarding & Exit) */}
-        <div style={{ fontSize: '10px', fontWeight: 700, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: '0.05em', marginTop: '4px' }}>
-          3. Student RFID Scans
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-          <button
-            onClick={handleSimulateBoardingAarav}
-            disabled={!!loadingAction}
-            style={{
-              padding: '8px 10px',
-              borderRadius: radii.sm,
-              backgroundColor: colors.successLight,
-              border: `1px solid ${colors.successBorder}`,
-              color: colors.success,
-              fontSize: '11px',
-              fontWeight: 700,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '6px',
-            }}
-          >
-            <RfidIcon size={14} color={colors.success} />
-            <span>Board Aarav</span>
-          </button>
+            <button
+              onClick={handleExitStudent}
+              disabled={!!loadingAction}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '9px 12px',
+                borderRadius: radii.md,
+                backgroundColor: colors.card,
+                border: `1px solid ${colors.border}`,
+                color: colors.textPrimary,
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <LogOut size={14} color="#16a34a" strokeWidth={2.2} />
+              <span>Exit Aarav (RFID)</span>
+            </button>
 
-          <button
-            onClick={handleSimulateExitAarav}
-            disabled={!!loadingAction}
-            style={{
-              padding: '8px 10px',
-              borderRadius: radii.sm,
-              backgroundColor: colors.successLight,
-              border: `1px solid ${colors.successBorder}`,
-              color: colors.success,
-              fontSize: '11px',
-              fontWeight: 700,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '6px',
-            }}
-          >
-            <RfidIcon size={14} color={colors.success} />
-            <span>Exit Aarav</span>
-          </button>
+            <button
+              onClick={handleCompleteTrip}
+              disabled={!!loadingAction}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '9px 12px',
+                borderRadius: radii.md,
+                backgroundColor: colors.card,
+                border: `1px solid ${colors.border}`,
+                color: colors.textPrimary,
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <CheckCircle2 size={14} color="#2563EB" strokeWidth={2.2} />
+              <span>Complete Journey</span>
+            </button>
+          </div>
         </div>
 
-        {/* Step 4: Safety Exceptions Showcase */}
-        <div style={{ fontSize: '10px', fontWeight: 700, color: colors.danger, textTransform: 'uppercase', letterSpacing: '0.05em', marginTop: '4px' }}>
-          4. Safety Exceptions (Key Pitch Value)
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-          <button
-            onClick={handleWrongBusTest}
-            disabled={!!loadingAction}
-            title="Kabir scans on Bus 12 instead of assigned Bus 08"
-            style={{
-              padding: '8px 10px',
-              borderRadius: radii.sm,
-              backgroundColor: colors.dangerLight,
-              border: `1px solid ${colors.dangerBorder}`,
-              color: colors.danger,
-              fontSize: '11px',
-              fontWeight: 700,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '5px',
-            }}
-          >
-            <TriangleAlert size={12} strokeWidth={2.4} />
-            <span>Wrong Bus</span>
-          </button>
+        {/* Section B: Safety Demonstrations (Key School Value) */}
+        <div>
+          <div style={{ fontSize: '11px', fontWeight: 700, color: colors.danger, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '8px' }}>
+            2. Safety Exceptions Demonstrations
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+            <button
+              onClick={handleWrongBus}
+              disabled={!!loadingAction}
+              title="Kabir scans on Bus 12 instead of assigned Bus 08"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 10px',
+                borderRadius: radii.md,
+                backgroundColor: colors.dangerLight,
+                border: `1px solid ${colors.dangerBorder}`,
+                color: colors.danger,
+                fontSize: '11px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <TriangleAlert size={14} />
+              <span>Wrong Bus</span>
+            </button>
 
-          <button
-            onClick={handleMissingExitTest}
-            disabled={!!loadingAction}
-            title="Checks grace period when student remains onboard past stop"
-            style={{
-              padding: '8px 10px',
-              borderRadius: radii.sm,
-              backgroundColor: colors.warningLight,
-              border: `1px solid ${colors.warningBorder}`,
-              color: colors.warning,
-              fontSize: '11px',
-              fontWeight: 700,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '5px',
-            }}
-          >
-            <TriangleAlert size={12} strokeWidth={2.4} />
-            <span>Missing Exit</span>
-          </button>
+            <button
+              onClick={handleDuplicateRfid}
+              disabled={!!loadingAction}
+              title="Taps RFID card twice in same state"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 10px',
+                borderRadius: radii.md,
+                backgroundColor: 'rgba(234, 179, 8, 0.1)',
+                border: '1px solid rgba(234, 179, 8, 0.3)',
+                color: '#ca8a04',
+                fontSize: '11px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <Radio size={14} />
+              <span>Duplicate Scan</span>
+            </button>
+
+            <button
+              onClick={handleGpsOffline}
+              disabled={!!loadingAction}
+              title="Simulates loss of cellular telemetry fix (>60s)"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 10px',
+                borderRadius: radii.md,
+                backgroundColor: colors.card,
+                border: `1px solid ${colors.border}`,
+                color: colors.textPrimary,
+                fontSize: '11px',
+                fontWeight: 600,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <ClockAlert size={14} color="#f59e0b" />
+              <span>GPS Offline (&gt;60s)</span>
+            </button>
+
+            <button
+              onClick={handleGpsRecovered}
+              disabled={!!loadingAction}
+              title="Simulates GPS reconnection"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 10px',
+                borderRadius: radii.md,
+                backgroundColor: colors.card,
+                border: `1px solid ${colors.border}`,
+                color: colors.textPrimary,
+                fontSize: '11px',
+                fontWeight: 600,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <Check size={14} color="#16a34a" />
+              <span>GPS Recovered</span>
+            </button>
+
+            <button
+              onClick={handleMissingExit}
+              disabled={!!loadingAction}
+              title="Flags student onboard after stop departed"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 10px',
+                borderRadius: radii.md,
+                backgroundColor: colors.dangerLight,
+                border: `1px solid ${colors.dangerBorder}`,
+                color: colors.danger,
+                fontSize: '11px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <ShieldAlert size={14} />
+              <span>Missing Exit</span>
+            </button>
+
+            <button
+              onClick={handleWrongStopExit}
+              disabled={!!loadingAction}
+              title="Student alights at non-assigned stop"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 10px',
+                borderRadius: radii.md,
+                backgroundColor: colors.dangerLight,
+                border: `1px solid ${colors.dangerBorder}`,
+                color: colors.danger,
+                fontSize: '11px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <TriangleAlert size={14} />
+              <span>Wrong Stop Exit</span>
+            </button>
+          </div>
         </div>
 
-        {/* Step 5: GPS Resilience */}
-        <div style={{ fontSize: '10px', fontWeight: 700, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: '0.05em', marginTop: '4px' }}>
-          5. GPS Resilience
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-          <button
-            onClick={handleGpsOffline}
-            disabled={!!loadingAction}
-            style={{
-              padding: '8px 10px',
-              borderRadius: radii.sm,
-              backgroundColor: colors.warningLight,
-              border: `1px solid ${colors.warningBorder}`,
-              color: colors.warning,
-              fontSize: '11px',
-              fontWeight: 600,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '5px',
-            }}
-          >
-            <Radio size={12} strokeWidth={2} />
-            <span>GPS Stale (&gt;60s)</span>
-          </button>
-
-          <button
-            onClick={handleGpsRecovered}
-            disabled={!!loadingAction}
-            style={{
-              padding: '8px 10px',
-              borderRadius: radii.sm,
-              backgroundColor: colors.successLight,
-              border: `1px solid ${colors.successBorder}`,
-              color: colors.success,
-              fontSize: '11px',
-              fontWeight: 600,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '5px',
-            }}
-          >
-            <Radio size={12} strokeWidth={2} />
-            <span>GPS Recovered</span>
-          </button>
-        </div>
-
-        {/* Reset Demo Button */}
+        {/* Section C: Reset Button */}
         <button
           onClick={handleResetDemo}
           disabled={!!loadingAction}
           style={{
-            marginTop: '6px',
-            padding: '9px',
-            borderRadius: radii.sm,
-            backgroundColor: colors.bg,
-            border: `1px solid ${colors.border}`,
-            color: colors.textSecondary,
-            fontSize: '11px',
-            fontWeight: 700,
-            cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: '6px',
+            gap: '8px',
+            padding: '10px 14px',
+            borderRadius: radii.md,
+            backgroundColor: colors.card,
+            border: `1px solid ${colors.border}`,
+            color: colors.textSecondary,
+            fontSize: '12px',
+            fontWeight: 700,
+            cursor: 'pointer',
+            marginTop: '4px',
+            transition: 'all 0.15s ease',
           }}
         >
-          <RotateCcw size={12} strokeWidth={2} />
+          <RotateCcw size={14} strokeWidth={2} />
           <span>Reset Demo to Initial State</span>
         </button>
       </div>
 
-      {/* Live Event Output Log */}
+      {/* Live Event Log Console */}
       {lastLog && (
         <div
           style={{
-            padding: '10px 14px',
-            backgroundColor: lastLog.type === 'error' ? colors.dangerLight : colors.successLight,
-            borderTop: `1px solid ${lastLog.type === 'error' ? colors.dangerBorder : colors.successBorder}`,
+            padding: '10px 16px',
+            backgroundColor:
+              lastLog.type === 'error'
+                ? colors.dangerLight
+                : 'rgba(22, 163, 74, 0.08)',
+            borderTop: `1px solid ${
+              lastLog.type === 'error' ? colors.dangerBorder : 'rgba(22, 163, 74, 0.2)'
+            }`,
             fontSize: '11px',
-            color: lastLog.type === 'error' ? colors.danger : colors.success,
+            color: lastLog.type === 'error' ? colors.danger : '#15803d',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
+            fontWeight: 600,
           }}
         >
-          <span>{lastLog.message}</span>
-          <span style={{ fontSize: '9px', opacity: 0.7 }}>{lastLog.timestamp}</span>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '300px' }}>
+            {lastLog.message}
+          </span>
+          <span style={{ fontSize: '10px', color: colors.textMuted }}>{lastLog.timestamp}</span>
         </div>
       )}
     </div>

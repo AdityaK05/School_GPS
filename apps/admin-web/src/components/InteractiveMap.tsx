@@ -46,7 +46,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   const activeTileLayerRef = useRef<any | null>(null);
   const { colors, isDark } = useTheme();
 
-  // Primary waypoints along demo corridor (Sector 62 -> Campus)
+  // Primary transit corridor waypoints (Sector 62 -> Campus)
   const waypoints = [
     { name: 'Sector 62 Metro Gate #2', latitude: 28.6280, longitude: 77.3649, isOrigin: true },
     { name: 'Shipra Sun City Gate #4', latitude: 28.6360, longitude: 77.3715 },

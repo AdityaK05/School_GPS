@@ -1,9 +1,8 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { ApiClient } from '@school-transport-platform/client-sdk';
 import { RouterProvider, useRouter } from './router/Router';
 import { ThemeProvider } from './theme/ThemeContext';
 import { AdminLayout } from './components/layout/AdminLayout';
-import { DemoControlPanel } from './components/DemoControlPanel';
 
 // Flagship Multi-Page Screens
 import { OverviewPage } from './pages/OverviewPage';
@@ -30,48 +29,51 @@ const apiBaseUrl =
   (import.meta.env?.VITE_API_BASE_URL as string) ||
   'https://school-gps-api.onrender.com';
 
-const authToken =
-  'test-token:22222222-2222-2222-2222-222222222222:SCHOOL_ADMIN:11111111-1111-1111-1111-111111111111';
+const getAuthToken = (): string => {
+  if (typeof window !== 'undefined') {
+    const stored = window.localStorage.getItem('buslynk_auth_token') || window.sessionStorage.getItem('buslynk_auth_token');
+    if (stored) return stored;
+  }
+  return import.meta.env.PROD
+    ? ''
+    : 'test-token:22222222-2222-2222-2222-222222222222:SCHOOL_ADMIN:11111111-1111-1111-1111-111111111111';
+};
 
 const apiClient = new ApiClient({
   baseUrl: apiBaseUrl,
-  getToken: () => authToken,
+  getToken: getAuthToken,
 });
 
 const AppRoutes: React.FC = () => {
-  const { pathname, persona, showDemoPanel, setShowDemoPanel } = useRouter();
+  const { pathname, persona } = useRouter();
+  const [openExceptionsCount, setOpenExceptionsCount] = useState<number>(0);
+
+  useEffect(() => {
+    apiClient
+      .getExceptions()
+      .then((exceptions) => {
+        const open = exceptions.filter((e) => e.status === 'OPEN').length;
+        setOpenExceptionsCount(open);
+      })
+      .catch(() => setOpenExceptionsCount(0));
+  }, []);
 
   // 1. DEDICATED PARENT APPLICATION (/parent or persona === 'parent')
   if (persona === 'parent' || pathname.startsWith('/parent')) {
-    return (
-      <>
-        <ParentAppView apiClient={apiClient} />
-        <DemoControlPanel isOpen={showDemoPanel} onClose={() => setShowDemoPanel(false)} />
-      </>
-    );
+    return <ParentAppView apiClient={apiClient} />;
   }
 
   // 2. DEDICATED ATTENDANT SCANNER APPLICATION (/attendant or persona === 'attendant')
   if (persona === 'attendant' || pathname.startsWith('/attendant')) {
-    return (
-      <>
-        <AttendantAppView apiClient={apiClient} />
-        <DemoControlPanel isOpen={showDemoPanel} onClose={() => setShowDemoPanel(false)} />
-      </>
-    );
+    return <AttendantAppView apiClient={apiClient} />;
   }
 
   // 3. MOBILE ADMIN APPLICATION PREVIEW (/mobile or persona === 'mobile_preview')
   if (persona === 'mobile_preview' || pathname.startsWith('/mobile')) {
-    return (
-      <>
-        <MobileAdminView />
-        <DemoControlPanel isOpen={showDemoPanel} onClose={() => setShowDemoPanel(false)} />
-      </>
-    );
+    return <MobileAdminView />;
   }
 
-  // 4. ADMIN WEB MULTI-PAGE APPLICATION (Wrapped in Midnight Navy Sidebar Layout)
+  // 5. ADMIN WEB MULTI-PAGE APPLICATION (Wrapped in Midnight Navy Sidebar Layout)
   const renderAdminPage = () => {
     // 03 — Journey Passport / Detail: /journeys/:id
     if (pathname.startsWith('/journeys/') && pathname !== '/journeys') {
@@ -139,9 +141,8 @@ const AppRoutes: React.FC = () => {
   };
 
   return (
-    <AdminLayout openExceptionsCount={1}>
+    <AdminLayout openExceptionsCount={openExceptionsCount}>
       {renderAdminPage()}
-      <DemoControlPanel isOpen={showDemoPanel} onClose={() => setShowDemoPanel(false)} />
     </AdminLayout>
   );
 };

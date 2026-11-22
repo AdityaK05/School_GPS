@@ -35,7 +35,7 @@ export const LiveFleetView: React.FC<{ buses: LiveBusItem[] }> = ({ buses }) => 
       }))
     : [
         {
-          id: 'bus_demo_01',
+          id: 'bus_active_transit',
           label: 'BUS-12 (UP-16-BT-9912)',
           latitude: 28.6280,
           longitude: 77.3649,

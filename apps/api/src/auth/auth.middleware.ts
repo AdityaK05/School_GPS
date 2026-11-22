@@ -42,8 +42,14 @@ export class AuthMiddleware {
     let mockRole: UserRole | undefined;
     let mockSchoolId: string | undefined;
 
-    // 1. Synthetic test token handling (for local unit & integration test suites)
+    // 1. Synthetic test token handling (STRICTLY restricted to non-production environments)
     if (token.startsWith('test-token:')) {
+      if (process.env.NODE_ENV === 'production') {
+        return {
+          authenticated: false,
+          error: errorResponse('UNAUTHORIZED', 'Test tokens are strictly prohibited in production environment'),
+        };
+      }
       const parts = token.split(':');
       userId = parts[1] || '00000000-0000-0000-0000-000000000001';
       mockRole = (parts[2] as UserRole) || 'SCHOOL_ADMIN';

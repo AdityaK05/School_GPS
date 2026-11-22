@@ -247,4 +247,29 @@ export class ApiClient {
   public async markNotificationRead(id: string): Promise<Notification> {
     return this.request(`/api/v1/parent/notifications/${id}/read`, { method: 'PATCH' });
   }
+
+  // GPS Geofence Stop Arrival
+  public async evaluateStopArrival(data: {
+    deviceId?: string;
+    latitude: number;
+    longitude: number;
+    speed?: number;
+    heading?: number;
+    accuracy?: number;
+    recordedAt?: string;
+    tripId?: string;
+  }): Promise<{
+    stopId?: string;
+    stopName?: string;
+    distanceMeters?: number;
+    studentsNotified: Array<{ studentId: string; studentName: string; guardianCount: number }>;
+    debounced: boolean;
+  }> {
+    return this.request('/api/v1/gps/stop-arrival', { method: 'POST', body: data });
+  }
+
+  // Demo Environment Management
+  public async resetDemo(): Promise<{ reset: boolean; message: string }> {
+    return this.request('/api/v1/demo/reset', { method: 'POST' });
+  }
 }

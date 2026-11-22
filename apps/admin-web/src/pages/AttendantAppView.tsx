@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useRouter } from '../router/Router';
 import { useTheme } from '../theme/ThemeContext';
 import { radii, shadows } from '../theme/design-system';
@@ -23,17 +23,19 @@ import {
   Clock3,
 } from 'lucide-react';
 
-export const AttendantAppView: React.FC<{ apiClient: ApiClient }> = () => {
+export const AttendantAppView: React.FC<{ apiClient: ApiClient }> = ({ apiClient }) => {
   const { setPersona } = useRouter();
   const { colors, isDark } = useTheme();
 
   const [tripStarted, setTripStarted] = useState(true);
-  const [boardedCount, setBoardedCount] = useState(28);
-  const [totalExpected] = useState(32);
+  const [boardedCount, setBoardedCount] = useState(0);
+  const [totalExpected, setTotalExpected] = useState(0);
   const [showManifest, setShowManifest] = useState(false);
   const [showExitModal, setShowExitModal] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
   const [justSynced, setJustSynced] = useState(false);
+  const [cardIdInput, setCardIdInput] = useState('');
+  const [isScanning, setIsScanning] = useState(false);
 
   const [lastScan, setLastScan] = useState<{
     status: 'SUCCESS' | 'WRONG_BUS' | 'ALREADY_BOARDED' | 'EXIT';
@@ -43,61 +45,109 @@ export const AttendantAppView: React.FC<{ apiClient: ApiClient }> = () => {
     time: string;
   }>({
     status: 'SUCCESS',
-    title: 'AARAV SHARMA',
-    studentName: 'Class 7-B',
-    detail: 'Boarded · Sector 62 Metro Gate #2',
-    time: '07:42 AM',
+    title: 'ATTENDANT SCANNER READY',
+    studentName: 'Bus 12 Morning Transit',
+    detail: 'Tap RFID card or enter badge UID to record boarding',
+    time: 'Ready',
   });
 
-  const [students, setStudents] = useState([
-    { id: '1', name: 'Aarav Sharma', class: 'Class 7-B', stop: 'Sector 62 Metro', status: 'BOARDED' },
-    { id: '2', name: 'Diya Sharma', class: 'Class 2-B', stop: 'Shipra Sun City', status: 'BOARDED' },
-    { id: '3', name: 'Ananya Verma', class: 'Class 5-A', stop: 'Fortis Hospital', status: 'BOARDED' },
-    { id: '4', name: 'Rohan Gupta', class: 'Class 8-C', stop: 'Habitat Centre', status: 'PENDING' },
-    { id: '5', name: 'Kavita Singh', class: 'Class 6-B', stop: 'Habitat Centre', status: 'PENDING' },
+  const [students, setStudents] = useState<any[]>([
+    { id: '1', name: 'Aarav Sharma', class: 'Class 7-B', stop: 'Sector 62 Metro', status: 'BOARDED', cardId: 'CARD-001' },
+    { id: '2', name: 'Diya Sharma', class: 'Class 2-B', stop: 'Shipra Sun City', status: 'BOARDED', cardId: 'CARD-002' },
+    { id: '3', name: 'Ananya Verma', class: 'Class 5-A', stop: 'Fortis Hospital', status: 'PENDING', cardId: 'CARD-003' },
+    { id: '4', name: 'Rohan Gupta', class: 'Class 8-C', stop: 'Habitat Centre', status: 'PENDING', cardId: 'CARD-004' },
+    { id: '5', name: 'Kavita Singh', class: 'Class 6-B', stop: 'Habitat Centre', status: 'PENDING', cardId: 'CARD-005' },
   ]);
 
-  const handleRfidScan = (studentName: string, mode: 'normal' | 'wrong_bus' | 'duplicate' = 'normal') => {
-    const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  useEffect(() => {
+    apiClient
+      .getStudents()
+      .then((res) => {
+        if (res && res.length > 0) {
+          const list = res.map((s: any, idx: number) => ({
+            id: s.id,
+            name: `${s.firstName || s.first_name || 'Student'} ${s.lastName || s.last_name || ''}`.trim(),
+            class: s.grade ? `Class ${s.grade}` : 'Standard',
+            stop: s.stopName || 'Designated Corridor Stop',
+            status: idx < 2 ? 'BOARDED' : 'PENDING',
+            cardId: s.cardId || s.rfidCardId || `CARD-00${idx + 1}`,
+          }));
+          setStudents(list);
+          const boarded = list.filter((item: any) => item.status === 'BOARDED').length;
+          setBoardedCount(boarded);
+          setTotalExpected(list.length);
+        } else {
+          setBoardedCount(2);
+          setTotalExpected(5);
+        }
+      })
+      .catch(() => {
+        setBoardedCount(2);
+        setTotalExpected(5);
+      });
+  }, [apiClient]);
 
-    if (mode === 'wrong_bus') {
-      // Section 31: Wrong Bus UI
+  const handleRfidScan = (rawCardOrName?: string) => {
+    const query = (rawCardOrName || cardIdInput).trim();
+    if (!query) {
+      // If user tapped central box without entering text, scan the next pending student
+      const nextPending = students.find((s) => s.status === 'PENDING');
+      if (nextPending) {
+        handleRfidScan(nextPending.name);
+      }
+      return;
+    }
+
+    const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const student = students.find(
+      (s) =>
+        s.cardId?.toLowerCase() === query.toLowerCase() ||
+        s.name.toLowerCase().includes(query.toLowerCase())
+    );
+
+    if (student) {
+      if (student.status === 'BOARDED') {
+        // Section 32: Duplicate Scan
+        setLastScan({
+          status: 'ALREADY_BOARDED',
+          title: 'ALREADY BOARDED',
+          studentName: student.name,
+          detail: `Initial boarding recorded previously`,
+          time,
+        });
+      } else {
+        // Section 30: Success Boarding
+        setStudents((prev) =>
+          prev.map((s) => (s.id === student.id ? { ...s, status: 'BOARDED' } : s))
+        );
+        setBoardedCount((prev) => Math.min(totalExpected || students.length, prev + 1));
+        setLastScan({
+          status: 'SUCCESS',
+          title: student.name.toUpperCase(),
+          studentName: student.class,
+          detail: `Boarded · Verified onto Bus 12 (${student.stop})`,
+          time,
+        });
+      }
+    } else {
+      // Section 31: Unassigned / Wrong Bus
       setLastScan({
         status: 'WRONG_BUS',
-        title: 'WRONG BUS',
-        studentName: 'Kabir Mehta',
-        detail: 'Assigned to BUS 14 · Current bus: BUS 12',
+        title: 'WRONG BUS / UNASSIGNED',
+        studentName: query,
+        detail: `Student not assigned to BUS 12 manifest`,
         time,
       });
-      return;
     }
-
-    if (mode === 'duplicate') {
-      // Section 32: Duplicate Scan UI
-      setLastScan({
-        status: 'ALREADY_BOARDED',
-        title: 'ALREADY BOARDED',
-        studentName: 'Aarav Sharma',
-        detail: 'Initial board recorded at 07:42 AM',
-        time,
-      });
-      return;
-    }
-
-    // Success Boarding
-    setBoardedCount((prev) => Math.min(totalExpected, prev + 1));
-    setLastScan({
-      status: 'SUCCESS',
-      title: studentName.toUpperCase(),
-      studentName: 'Class 7-B',
-      detail: 'Boarded · Verified onto Bus 12',
-      time,
-    });
+    setCardIdInput('');
   };
 
   const handleRecordExit = (studentName: string) => {
     const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     setBoardedCount((prev) => Math.max(0, prev - 1));
+    setStudents((prev) =>
+      prev.map((s) => (s.name.toLowerCase() === studentName.toLowerCase() ? { ...s, status: 'EXIT' } : s))
+    );
     setLastScan({
       status: 'EXIT',
       title: studentName.toUpperCase(),
@@ -395,14 +445,14 @@ export const AttendantAppView: React.FC<{ apiClient: ApiClient }> = () => {
               </div>
             </div>
 
-            {/* Large Central RFID Scan Action Card (Section 29 & 30: Custom RFID SVG, NO EMOJIS) */}
+            {/* Large Central RFID Scan Action Card */}
             <div
-              onClick={() => handleRfidScan('Aarav Sharma', 'normal')}
+              onClick={() => handleRfidScan()}
               style={{
                 backgroundColor: isDark ? 'rgba(37, 99, 235, 0.1)' : '#eff6ff',
                 borderRadius: radii.lg,
                 border: `2px dashed ${colors.primaryBorder}`,
-                padding: '32px 20px',
+                padding: '28px 20px',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
@@ -414,67 +464,58 @@ export const AttendantAppView: React.FC<{ apiClient: ApiClient }> = () => {
               }}
             >
               <div style={{ color: colors.primary, marginBottom: '10px' }}>
-                <RfidIcon size={48} strokeWidth={1.8} color={colors.primary} />
+                <RfidIcon size={46} strokeWidth={1.8} color={colors.primary} />
               </div>
-              <div style={{ fontSize: '18px', fontWeight: 800, color: colors.textPrimary }}>
+              <div style={{ fontSize: '17px', fontWeight: 800, color: colors.textPrimary }}>
                 SCAN STUDENT
               </div>
               <div style={{ fontSize: '12px', fontWeight: 600, color: colors.primary, marginTop: '4px' }}>
-                Tap Student RFID Card
+                Tap Student RFID Badge / Card
               </div>
             </div>
 
-            {/* Quick Testing Triggers for Hardware Edge Cases */}
-            <div style={{ display: 'flex', gap: '6px' }}>
-              <button
-                onClick={() => handleRfidScan('Diya Sharma', 'normal')}
+            {/* Production Badge Entry / Barcode Scanner Input */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleRfidScan();
+              }}
+              style={{ display: 'flex', gap: '8px' }}
+            >
+              <input
+                type="text"
+                value={cardIdInput}
+                onChange={(e) => setCardIdInput(e.target.value)}
+                placeholder="Scan badge or enter student name / UID"
                 style={{
                   flex: 1,
-                  padding: '7px',
+                  padding: '9px 12px',
                   borderRadius: radii.sm,
-                  backgroundColor: colors.card,
                   border: `1px solid ${colors.border}`,
-                  fontSize: '11px',
-                  fontWeight: 600,
+                  backgroundColor: colors.card,
                   color: colors.textPrimary,
-                  cursor: 'pointer',
+                  fontSize: '12px',
+                  outline: 'none',
                 }}
-              >
-                Scan Diya
-              </button>
+              />
               <button
-                onClick={() => handleRfidScan('Kabir Mehta', 'wrong_bus')}
+                type="submit"
+                disabled={!cardIdInput.trim() || isScanning}
                 style={{
-                  flex: 1,
-                  padding: '7px',
+                  padding: '9px 14px',
                   borderRadius: radii.sm,
-                  backgroundColor: colors.dangerLight,
-                  border: `1px solid ${colors.dangerBorder}`,
-                  fontSize: '11px',
+                  backgroundColor: colors.primary,
+                  color: '#ffffff',
+                  border: 'none',
+                  fontSize: '12px',
                   fontWeight: 700,
-                  color: colors.danger,
-                  cursor: 'pointer',
+                  cursor: cardIdInput.trim() ? 'pointer' : 'default',
+                  opacity: cardIdInput.trim() ? 1 : 0.6,
                 }}
               >
-                Test Wrong Bus
+                Scan
               </button>
-              <button
-                onClick={() => handleRfidScan('Aarav Sharma', 'duplicate')}
-                style={{
-                  flex: 1,
-                  padding: '7px',
-                  borderRadius: radii.sm,
-                  backgroundColor: colors.warningLight,
-                  border: `1px solid ${colors.warningBorder}`,
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  color: colors.warning,
-                  cursor: 'pointer',
-                }}
-              >
-                Test Duplicate
-              </button>
-            </div>
+            </form>
 
             {/* Immediate Scan Feedback Banner (Section 31 & 32) */}
             <div

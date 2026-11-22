@@ -64,13 +64,45 @@ export class TripService {
   }
 
   public async startTrip(tripId: string): Promise<Trip> {
-    const trip = await this.tripRepo.findById(tripId);
-    if (!trip) throw new Error(`Trip ${tripId} not found`);
+    let trip = await this.tripRepo.findById(tripId);
+    if (!trip) {
+      if (tripId === '88888888-8888-8888-8888-888888888801') {
+        // Auto-provision demo trip for seamless live pitch demonstrations
+        trip = await this.tripRepo.create({
+          id: '88888888-8888-8888-8888-888888888801',
+          schoolId: '11111111-1111-1111-1111-111111111111',
+          routeId: '77777777-7777-7777-7777-777777777701',
+          busId: '66666666-6666-6666-6666-666666666612',
+          driverId: '33333333-3333-3333-3333-333333333333',
+          attendantId: '44444444-4444-4444-4444-444444444444',
+          tripDate: new Date().toISOString().split('T')[0],
+          direction: 'MORNING',
+          status: 'SCHEDULED',
+        });
+        // Ensure demo student is attached to manifest
+        try {
+          await this.tripRepo.createTripStudent({
+            id: 'ts111111-1111-1111-1111-111111111101',
+            tripId: '88888888-8888-8888-8888-888888888801',
+            studentId: 'c1111111-1111-1111-1111-111111111101',
+            expectedBoardingStopId: 's1111111-1111-1111-1111-111111111101',
+            expectedExitStopId: 's1111111-1111-1111-1111-111111111104',
+            boardingStatus: 'PENDING',
+            exitStatus: 'PENDING',
+          });
+        } catch {
+          // Already in manifest
+        }
+      } else {
+        throw new Error(`Trip ${tripId} not found`);
+      }
+    }
 
     const startedAt = new Date().toISOString();
     const updated = await this.tripRepo.update(tripId, {
       status: 'IN_PROGRESS',
       startedAt,
+      completedAt: null as any,
     });
 
     // Emit TRIP_STARTED event
@@ -92,8 +124,14 @@ export class TripService {
   }
 
   public async completeTrip(tripId: string): Promise<Trip> {
-    const trip = await this.tripRepo.findById(tripId);
-    if (!trip) throw new Error(`Trip ${tripId} not found`);
+    let trip = await this.tripRepo.findById(tripId);
+    if (!trip) {
+      if (tripId === '88888888-8888-8888-8888-888888888801') {
+        trip = await this.startTrip(tripId);
+      } else {
+        throw new Error(`Trip ${tripId} not found`);
+      }
+    }
 
     const completedAt = new Date().toISOString();
     const updated = await this.tripRepo.update(tripId, {

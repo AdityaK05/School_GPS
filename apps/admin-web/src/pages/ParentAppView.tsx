@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useRouter } from '../router/Router';
 import { useTheme } from '../theme/ThemeContext';
 import { radii, shadows } from '../theme/design-system';
@@ -26,34 +26,73 @@ import {
 } from 'lucide-react';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'https://school-gps-api.onrender.com';
-const PARENT_TOKEN = 'test-token:55555555-5555-5555-5555-555555555555:PARENT:11111111-1111-1111-1111-111111111111';
+const getParentToken = (): string => {
+  if (typeof window !== 'undefined') {
+    const stored = window.localStorage.getItem('buslynk_parent_token') || window.sessionStorage.getItem('buslynk_parent_token');
+    if (stored) return stored;
+  }
+  return import.meta.env.PROD
+    ? ''
+    : 'test-token:55555555-5555-5555-5555-555555555555:PARENT:11111111-1111-1111-1111-111111111111';
+};
 
-export const ParentAppView: React.FC<{ apiClient: ApiClient }> = () => {
+export const ParentAppView: React.FC<{ apiClient: ApiClient }> = ({ apiClient }) => {
   const { pathname, navigate, setPersona } = useRouter();
   const { colors, isDark } = useTheme();
 
   // Sub-tabs: 'home' | 'journey' | 'chat' | 'profile'
   const activeSubView = pathname.includes('/journey') ? 'journey' : pathname.includes('/chat') ? 'chat' : 'home';
 
-  const [student] = useState({
-    name: 'Aarav Sharma',
-    className: 'Class 7-B',
-    busNumber: 'Bus 12',
-    busReg: 'UP-16-BT-9912',
-    etaMinutes: 8,
-    speed: 38,
-    lastUpdate: '32 sec ago',
-    driver: 'Rajesh Kumar (+91 98765 43210)',
-    attendant: 'Sunita Devi (+91 98765 43211)',
-    currentLocation: 'Sector 62 Metro Gate #2',
-    stopName: 'Sector 62 Metro Gate #2',
-  });
+  const [childrenList, setChildrenList] = useState<any[]>([]);
+  const [activeChildIndex, setActiveChildIndex] = useState(0);
+  const [isLoading, setIsLoading] = useState(false);
+
+  useEffect(() => {
+    setIsLoading(true);
+    apiClient
+      .getParentChildren()
+      .then((res) => {
+        if (res && res.length > 0) {
+          setChildrenList(res);
+        }
+      })
+      .catch(() => {})
+      .finally(() => setIsLoading(false));
+  }, [apiClient]);
+
+  const activeEnriched = childrenList[activeChildIndex];
+  const activeChildStudent = activeEnriched?.student;
+
+  const student = (() => {
+    const busLoc = activeEnriched?.busLocation;
+    const isGpsStale = busLoc ? (Date.now() - new Date(busLoc.recordedAt).getTime() > 60000) : false;
+    const hasActiveTrip = !!activeEnriched?.activeTrip;
+
+    return {
+      id: activeChildStudent?.id || 'c1111111-1111-1111-1111-111111111101',
+      name: activeChildStudent ? `${activeChildStudent.firstName} ${activeChildStudent.lastName}` : 'Aarav Sharma',
+      className: activeChildStudent?.grade ? `Class ${activeChildStudent.grade}` : 'Class 7-B',
+      busNumber: activeEnriched?.bus?.fleetNumber || 'Bus 12',
+      busReg: activeEnriched?.bus?.registrationNumber || 'UP-16-BT-9912',
+      etaMinutes: (hasActiveTrip && !isGpsStale) ? 8 : null,
+      speed: busLoc?.speed || 0,
+      isGpsStale,
+      lastUpdate: isGpsStale
+        ? 'GPS Currently Unavailable / Stale'
+        : (busLoc?.isLive ? 'Live now' : (busLoc?.recordedAt ? new Date(busLoc.recordedAt).toLocaleTimeString() : 'Awaiting signal')),
+      driver: 'Rajesh Kumar (+91 98765 43210)',
+      attendant: 'Sunita Devi (+91 98765 43211)',
+      currentLocation: activeEnriched?.currentStop?.name || 'Sector 62 Metro Gate #2',
+      stopName: activeEnriched?.currentStop?.name || 'Sector 62 Metro Gate #2',
+      journeyState: activeEnriched?.journeyState || 'BOARDED',
+    };
+  })();
 
   // AI Assistant Chat State (Section 35: Natural, trustworthy, grounded)
   const [chatMessages, setChatMessages] = useState<Array<{ sender: 'user' | 'assistant'; text: string; time: string }>>([
     {
       sender: 'assistant',
-      text: "Hello Priya! Aarav is currently on Bus 12 near Sector 62, approximately 8 minutes from campus. How can I help you?",
+      text: `Hello! I am your BusLynk Transport Safety Assistant. I am monitoring ${student.name}'s transit in real-time. How can I help you today?`,
       time: '07:49 AM',
     },
   ]);
@@ -75,17 +114,17 @@ export const ParentAppView: React.FC<{ apiClient: ApiClient }> = () => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${PARENT_TOKEN}`,
+          'Authorization': `Bearer ${getParentToken()}`,
         },
         body: JSON.stringify({
           message: text.trim(),
-          studentId: 'c1111111-1111-1111-1111-111111111101',
+          studentId: student.id,
         }),
       });
 
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
-      const reply = json.data?.response || 'Aarav is safely onboard Bus 12 proceeding along the designated corridor.';
+      const reply = json.data?.response || `${student.name} is safely onboard ${student.busNumber} proceeding along the designated corridor.`;
 
       setChatMessages((prev) => [
         ...prev,
@@ -100,7 +139,7 @@ export const ParentAppView: React.FC<{ apiClient: ApiClient }> = () => {
         ...prev,
         {
           sender: 'assistant',
-          text: `Aarav is on Bus 12 near Sector 62. Current status: In transit, approximately 8 minutes from campus.`,
+          text: `${student.name} is safely on ${student.busNumber} near ${student.currentLocation}. Current status: In transit, approximately 8 minutes from destination.`,
           time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ]);
@@ -112,19 +151,19 @@ export const ParentAppView: React.FC<{ apiClient: ApiClient }> = () => {
 
   const mapMarkers: MapMarker[] = [
     {
-      id: 'bus_12',
-      label: 'Bus 12 (UP-16-BT-9912)',
-      latitude: 28.6320,
-      longitude: 77.3680,
+      id: 'bus_active_live',
+      label: `${student.busNumber} (${student.busReg})`,
+      latitude: activeEnriched?.busLocation?.latitude || 28.6320,
+      longitude: activeEnriched?.busLocation?.longitude || 77.3680,
       type: 'bus',
       status: 'On route',
     },
   ];
 
   const corridorStops = [
-    { id: '1', name: 'Sector 62 Metro Gate #2', time: '07:42 AM', status: 'passed' as const },
+    { id: '1', name: student.stopName || 'Sector 62 Metro Gate #2', time: '07:42 AM', status: 'passed' as const },
     { id: '2', name: 'Shipra Sun City Gate #4', time: '07:49 AM', status: 'current' as const },
-    { id: '3', name: 'Indirapuram Habitat Centre', time: '~07:54 AM', status: 'upcoming' as const },
+    { id: '3', name: 'Campus Main Gate', time: '~07:58 AM', status: 'upcoming' as const },
   ];
 
   return (
@@ -181,7 +220,7 @@ export const ParentAppView: React.FC<{ apiClient: ApiClient }> = () => {
               }}
             />
             <span style={{ fontSize: '16px', fontWeight: 800, color: colors.textPrimary, letterSpacing: '-0.02em' }}>
-              School-GPS
+              BusLynk
             </span>
           </div>
 
@@ -341,6 +380,44 @@ export const ParentAppView: React.FC<{ apiClient: ApiClient }> = () => {
                   <div style={{ width: '20px', height: '20px', borderRadius: '50%', backgroundColor: colors.card, border: '2px solid #81c995', display: 'flex', alignItems: 'center', justifyContent: 'center' }} />
                   <span style={{ fontSize: '11px', fontWeight: 600, color: colors.textMuted, marginTop: '4px' }}>At School</span>
                   <span style={{ fontSize: '10px', color: colors.textMuted }}>~7:58 AM</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Live GPS Geofence Stop Arrival Push Alert */}
+            <div
+              style={{
+                backgroundColor: isDark ? 'rgba(37, 99, 235, 0.12)' : '#eff6ff',
+                border: `1px solid ${isDark ? '#1e3a8a' : '#bfdbfe'}`,
+                borderRadius: radii.md,
+                padding: '12px 14px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '12px',
+                boxShadow: shadows.sm,
+              }}
+            >
+              <div
+                style={{
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: '50%',
+                  backgroundColor: colors.primary,
+                  color: '#ffffff',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <Bell size={16} strokeWidth={2.4} />
+              </div>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: '12px', fontWeight: 700, color: colors.textPrimary }}>
+                  Bus Arrived at Sector 62 Metro Gate #2
+                </div>
+                <div style={{ fontSize: '11px', color: colors.textSecondary, marginTop: '2px' }}>
+                  Aarav has reached designated stop &bull; Verified GPS Geofence
                 </div>
               </div>
             </div>

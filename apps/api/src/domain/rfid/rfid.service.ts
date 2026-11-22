@@ -46,6 +46,9 @@ export class RFIDService {
     if (!rfidDevice) {
       throw new Error(`Unregistered RFID device hardware ID: ${params.readerHardwareId}`);
     }
+    if (rfidDevice.status === 'DECOMMISSIONED' || rfidDevice.status === 'INACTIVE') {
+      throw new Error(`RFID device ${params.readerHardwareId} is ${rfidDevice.status.toLowerCase()}`);
+    }
 
     const busId = rfidDevice.busId;
     const bus = await this.busRepo.findById(busId);
@@ -72,36 +75,7 @@ export class RFIDService {
       throw new Error(`Card ${params.cardId} is not registered to any student`);
     }
 
-    // 3. Duplicate Scan Detection (30-second window)
-    const scanCacheKey = `${params.cardId}:${busId}`;
-    const lastScanMs = this.recentScans.get(scanCacheKey);
-    if (
-      lastScanMs &&
-      scanTimeMs >= lastScanMs &&
-      scanTimeMs - lastScanMs < THRESHOLDS.DUPLICATE_SCAN_WINDOW_SECONDS * 1000
-    ) {
-      // Log DUPLICATE_RFID_SCAN event
-      const dupEvent: JourneyEvent = {
-        id: crypto.randomUUID(),
-        idempotencyKey: params.idempotencyKey || generateUuidV7(),
-        schoolId: bus.schoolId,
-        tripId: params.tripId || '00000000-0000-0000-0000-000000000000',
-        studentId: student.id,
-        busId,
-        eventType: 'DUPLICATE_RFID_SCAN',
-        eventTimestamp: scanTimestamp,
-        latitude: params.latitude,
-        longitude: params.longitude,
-        source: 'RFID',
-        deviceId: rfidDevice.id,
-        syncStatus: 'SYNCED',
-        createdAt: new Date().toISOString(),
-      };
-      return await this.journeyService.processEvent(dupEvent);
-    }
-    this.recentScans.set(scanCacheKey, scanTimeMs);
-
-    // 4. Resolve Active Trip
+    // 3. Resolve Active Trip
     let targetTripId = params.tripId;
     if (!targetTripId) {
       const activeTrip = await this.tripRepo.findActiveTripByBus(busId);
@@ -111,7 +85,7 @@ export class RFIDService {
       targetTripId = activeTrip.id;
     }
 
-    // 5. Determine whether this scan is BOARDING or EXIT
+    // 4. Determine whether this scan is BOARDING or EXIT
     const currentJourneyState = await this.journeyService['journeyRepo'].getStudentJourneyState(
       student.id,
       targetTripId
@@ -126,6 +100,35 @@ export class RFIDService {
     ) {
       eventType = 'STUDENT_EXIT';
     }
+
+    // 5. Duplicate Scan Detection (30-second window)
+    const scanCacheKey = `${params.cardId}:${busId}`;
+    const lastScanMs = this.recentScans.get(scanCacheKey);
+    if (
+      lastScanMs &&
+      scanTimeMs >= lastScanMs &&
+      scanTimeMs - lastScanMs < THRESHOLDS.DUPLICATE_SCAN_WINDOW_SECONDS * 1000
+    ) {
+      // Log DUPLICATE_RFID_SCAN event
+      const dupEvent: JourneyEvent = {
+        id: crypto.randomUUID(),
+        idempotencyKey: params.idempotencyKey || generateUuidV7(),
+        schoolId: bus.schoolId,
+        tripId: targetTripId,
+        studentId: student.id,
+        busId,
+        eventType: 'DUPLICATE_RFID_SCAN',
+        eventTimestamp: scanTimestamp,
+        latitude: params.latitude,
+        longitude: params.longitude,
+        source: 'RFID',
+        deviceId: rfidDevice.id,
+        syncStatus: 'SYNCED',
+        createdAt: new Date().toISOString(),
+      };
+      return await this.journeyService.processEvent(dupEvent);
+    }
+    this.recentScans.set(scanCacheKey, scanTimeMs);
 
     // 6. Construct JourneyEvent with UUID v7 Idempotency Key (ADR-6)
     const journeyEvent: JourneyEvent = {

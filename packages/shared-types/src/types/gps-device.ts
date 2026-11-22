@@ -10,6 +10,8 @@ export interface GPSDevice {
   status:
     | "ONLINE"
     | "OFFLINE"
+    | "INACTIVE"
+    | "DECOMMISSIONED"
     | "UNKNOWN";
 
   lastSeenAt?: string;

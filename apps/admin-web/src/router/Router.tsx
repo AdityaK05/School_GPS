@@ -7,8 +7,6 @@ interface RouterContextType {
   navigate: (path: string) => void;
   persona: PersonaMode;
   setPersona: (p: PersonaMode) => void;
-  showDemoPanel: boolean;
-  setShowDemoPanel: (show: boolean) => void;
   getParam: (name: string) => string | undefined;
 }
 
@@ -17,8 +15,6 @@ const RouterContext = createContext<RouterContextType>({
   navigate: () => {},
   persona: 'admin',
   setPersona: () => {},
-  showDemoPanel: false,
-  setShowDemoPanel: () => {},
   getParam: () => undefined,
 });
 
@@ -26,7 +22,6 @@ export const useRouter = () => useContext(RouterContext);
 
 export const RouterProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [pathname, setPathname] = useState<string>(() => window.location.pathname || '/');
-  const [showDemoPanel, setShowDemoPanel] = useState<boolean>(false);
   
   // Determine initial persona from pathname
   const [persona, setPersonaState] = useState<PersonaMode>(() => {
@@ -91,8 +86,6 @@ export const RouterProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         navigate,
         persona,
         setPersona,
-        showDemoPanel,
-        setShowDemoPanel,
         getParam,
       }}
     >
